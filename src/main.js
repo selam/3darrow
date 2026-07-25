@@ -1,0 +1,290 @@
+import * as THREE from "three";
+import "./styles.css";
+import { levels } from "./game/levels.js";
+import { DIRECTION_DELTAS, PuzzleState } from "./game/puzzle.js";
+import { createArrowMesh, pulseBlockedArrow, updateBlockedPulse } from "./render/arrowMesh.js";
+import { createGameScene } from "./render/scene.js";
+
+const canvas = document.querySelector("#game-canvas");
+const movesEl = document.querySelector("#moves");
+const remainingEl = document.querySelector("#remaining");
+const messageEl = document.querySelector("#message");
+const resetButton = document.querySelector("#reset");
+const levelSelect = document.querySelector("#level-select");
+const MAX_CLICK_DRAG = 6;
+
+let currentLevelIndex = 0;
+let level = levels[currentLevelIndex];
+let puzzle = new PuzzleState(level);
+const { renderer, scene, camera, controls, resize } = createGameScene(canvas);
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const clock = new THREE.Clock();
+const arrowLayer = new THREE.Group();
+const arrowObjects = new Map();
+const activeAnimations = [];
+let pointerStart = null;
+
+scene.add(arrowLayer);
+populateLevelSelect();
+resetButton.addEventListener("click", resetGame);
+levelSelect.addEventListener("change", handleLevelChange);
+canvas.addEventListener("pointerdown", handlePointerDown);
+canvas.addEventListener("pointerup", handlePointerUp);
+
+resetGame();
+animate();
+
+function resetGame() {
+  puzzle.reset();
+  activeAnimations.length = 0;
+  arrowObjects.clear();
+  arrowLayer.clear();
+
+  for (const arrow of puzzle.getActiveArrows()) {
+    const mesh = createArrowMesh(arrow, level.gridSize);
+    arrowObjects.set(arrow.id, mesh);
+    arrowLayer.add(mesh);
+  }
+
+  updateHud();
+  setMessage(`Level: ${level.name}. Click a clear arrow once to let it move until blocked or freed.`);
+}
+
+function populateLevelSelect() {
+  for (const [index, availableLevel] of levels.entries()) {
+    const option = document.createElement("option");
+    option.value = index.toString();
+    option.textContent = availableLevel.name;
+    levelSelect.append(option);
+  }
+}
+
+function handleLevelChange() {
+  currentLevelIndex = Number(levelSelect.value);
+  level = levels[currentLevelIndex];
+  puzzle = new PuzzleState(level);
+  resetGame();
+}
+
+function handlePointerDown(event) {
+  pointerStart = {
+    x: event.clientX,
+    y: event.clientY
+  };
+}
+
+function handlePointerUp(event) {
+  if (!pointerStart) {
+    return;
+  }
+
+  const dragDistance = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
+  pointerStart = null;
+
+  if (dragDistance > MAX_CLICK_DRAG) {
+    return;
+  }
+
+  if (activeAnimations.length > 0) {
+    return;
+  }
+
+  const arrowId = pickArrowId(event);
+
+  if (!arrowId) {
+    return;
+  }
+
+  const arrowMesh = arrowObjects.get(arrowId);
+
+  if (!arrowMesh) {
+    return;
+  }
+
+  const startCells = cloneCells(puzzle.getArrow(arrowId).cells);
+  const result = puzzle.tryFreeArrow(arrowId);
+
+  if (result.status === "blocked") {
+    pulseBlockedArrow(arrowMesh);
+    setMessage(`Blocked by ${result.blockers.length} arrow${result.blockers.length === 1 ? "" : "s"}.`);
+    return;
+  }
+
+  if (result.status !== "moved" && result.status !== "freed") {
+    return;
+  }
+
+  playSnakeAnimation(result, startCells);
+  updateHud();
+  setMessage(
+    result.won
+      ? "You solved the cube!"
+      : result.status === "freed"
+        ? `Arrow freed in ${result.steps} cell${result.steps === 1 ? "" : "s"}.`
+        : `Arrow moved ${result.steps} cell${result.steps === 1 ? "" : "s"} and stopped.`
+  );
+}
+
+function pickArrowId(event) {
+  const bounds = canvas.getBoundingClientRect();
+  pointer.x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
+  pointer.y = -(((event.clientY - bounds.top) / bounds.height) * 2 - 1);
+
+  raycaster.setFromCamera(pointer, camera);
+  const intersections = raycaster.intersectObjects([...arrowObjects.values()], true);
+  const hit = intersections[0]?.object;
+
+  let current = hit;
+  while (current) {
+    if (current.userData.arrowId) {
+      return current.userData.arrowId;
+    }
+    current = current.parent;
+  }
+
+  return null;
+}
+
+function updateHud() {
+  movesEl.textContent = puzzle.moves.toString();
+  remainingEl.textContent = puzzle.remaining.toString();
+}
+
+function setMessage(message) {
+  messageEl.textContent = message;
+}
+
+function redrawArrow(arrow) {
+  redrawArrowCells(arrow, arrow.cells);
+}
+
+function redrawArrowCells(arrow, cells) {
+  const currentMesh = arrowObjects.get(arrow.id);
+
+  if (currentMesh) {
+    arrowLayer.remove(currentMesh);
+    arrowObjects.delete(arrow.id);
+  }
+
+  if (cells.length === 0) {
+    return;
+  }
+
+  const nextMesh = createArrowMesh(
+    {
+      ...arrow,
+      active: true,
+      cells
+    },
+    level.gridSize
+  );
+  arrowObjects.set(arrow.id, nextMesh);
+  arrowLayer.add(nextMesh);
+}
+
+function playSnakeAnimation(result, startCells) {
+  if (!result.frames || result.frames.length === 0) {
+    redrawArrow(result.arrow);
+    return;
+  }
+
+  activeAnimations.push({
+    arrow: result.arrow,
+    elapsed: 0,
+    keyframes: [startCells, ...result.frames],
+    transitionDuration: 0.18,
+    transitionIndex: 0
+  });
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+
+  const delta = Math.min(clock.getDelta(), 0.04);
+  resize();
+  controls.update();
+  updateArrows(delta);
+  renderer.render(scene, camera);
+}
+
+function updateArrows(delta) {
+  for (const group of arrowObjects.values()) {
+    updateBlockedPulse(group);
+  }
+
+  for (let index = activeAnimations.length - 1; index >= 0; index -= 1) {
+    const animation = activeAnimations[index];
+    animation.elapsed += delta;
+
+    const fromCells = animation.keyframes[animation.transitionIndex];
+    const toCells = animation.keyframes[animation.transitionIndex + 1];
+    const progress = Math.min(animation.elapsed / animation.transitionDuration, 1);
+
+    redrawArrowCells(animation.arrow, interpolateCells(fromCells, toCells, progress, animation.arrow.direction));
+
+    if (progress >= 1) {
+      animation.transitionIndex += 1;
+      animation.elapsed = 0;
+
+      if (animation.transitionIndex >= animation.keyframes.length - 1) {
+        redrawArrowCells(animation.arrow, animation.arrow.active ? animation.keyframes.at(-1) : []);
+        activeAnimations.splice(index, 1);
+      }
+    }
+  }
+}
+
+function interpolateCells(fromCells, toCells, progress, direction) {
+  const eased = easeInOut(progress);
+  const maxLength = Math.max(fromCells.length, toCells.length);
+  const cells = [];
+
+  for (let index = 0; index < maxLength; index += 1) {
+    const fromCell = fromCells[index] ?? toCells[index];
+    const toCell = toCells[index] ?? getProjectedCell(fromCell, direction);
+
+    if (!fromCell || !toCell) {
+      continue;
+    }
+
+    if (fromCell.face !== toCell.face) {
+      cells.push(eased < 0.5 ? { ...fromCell } : { ...toCell });
+      continue;
+    }
+
+    cells.push({
+      face: fromCell.face,
+      row: lerp(fromCell.row, toCell.row, eased),
+      col: lerp(fromCell.col, toCell.col, eased)
+    });
+  }
+
+  return progress >= 1 ? cloneCells(toCells) : cells;
+}
+
+function getProjectedCell(cell, direction) {
+  const delta = DIRECTION_DELTAS[direction];
+
+  if (!delta) {
+    return { ...cell };
+  }
+
+  return {
+    face: cell.face,
+    row: cell.row + delta.row,
+    col: cell.col + delta.col
+  };
+}
+
+function cloneCells(cells) {
+  return cells.map((cell) => ({ ...cell }));
+}
+
+function easeInOut(value) {
+  return value * value * (3 - 2 * value);
+}
+
+function lerp(start, end, amount) {
+  return start + (end - start) * amount;
+}

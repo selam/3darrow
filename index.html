@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D Arrow Puzzle</title>
+  </head>
+  <body>
+    <main id="app">
+      <section class="hud" aria-label="Game status">
+        <div>
+          <p class="eyebrow">3D Arrow Puzzle</p>
+          <h1>Free every arrow</h1>
+        </div>
+        <div class="stats">
+          <span>Moves <strong id="moves">0</strong></span>
+          <span>Remaining <strong id="remaining">0</strong></span>
+        </div>
+        <label class="level-picker">
+          Level
+          <select id="level-select"></select>
+        </label>
+        <button id="reset" type="button">Reset</button>
+      </section>
+      <p id="message" class="message" role="status">Click an unblocked arrow to slide it free.</p>
+      <canvas id="game-canvas" aria-label="3D arrow puzzle game"></canvas>
+    </main>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
