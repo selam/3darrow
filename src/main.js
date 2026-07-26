@@ -19,6 +19,9 @@ const gridSizeInput = document.querySelector("#grid-size-input");
 const MAX_CLICK_DRAG = 6;
 const MIN_RANDOM_GRID_SIZE = 3;
 const MAX_RANDOM_GRID_SIZE = 500;
+const DEFAULT_STEP_DURATION = 0.18;
+const MAX_TOTAL_ANIMATION_DURATION = 1.25;
+const MIN_STEP_DURATION = 0.012;
 
 let currentLevelIndex = 0;
 let level = levels[currentLevelIndex];
@@ -268,9 +271,16 @@ function playSnakeAnimation(result, startCells) {
     arrow: result.arrow,
     elapsed: 0,
     keyframes: [startCells, ...result.frames],
-    transitionDuration: 0.18,
+    transitionDuration: getStepDuration(result.frames.length),
     transitionIndex: 0
   });
+}
+
+function getStepDuration(frameCount) {
+  return Math.max(
+    MIN_STEP_DURATION,
+    Math.min(DEFAULT_STEP_DURATION, MAX_TOTAL_ANIMATION_DURATION / Math.max(frameCount, 1))
+  );
 }
 
 function animate() {
