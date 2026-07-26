@@ -1,7 +1,7 @@
 import * as THREE from "three";
 
 export const CUBE_SIZE = 3.2;
-export const FACE_OFFSET = CUBE_SIZE / 2 + 0.035;
+export const FACE_OFFSET = CUBE_SIZE / 2;
 export const GRID_SPACING = 0.92;
 
 export const FACE_LAYOUTS = {

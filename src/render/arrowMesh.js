@@ -20,20 +20,22 @@ const ARROW_COLORS = {
 };
 
 const arrowShape = new THREE.Shape();
-arrowShape.moveTo(-0.13, -0.38);
-arrowShape.lineTo(0.13, -0.38);
+arrowShape.moveTo(-0.13, -0.08);
+arrowShape.lineTo(0.13, -0.08);
 arrowShape.lineTo(0.13, 0.08);
 arrowShape.lineTo(0.34, 0.08);
 arrowShape.lineTo(0, 0.42);
 arrowShape.lineTo(-0.34, 0.08);
 arrowShape.lineTo(-0.13, 0.08);
-arrowShape.lineTo(-0.13, -0.38);
+arrowShape.lineTo(-0.13, -0.08);
 
 const arrowGeometry = new THREE.ShapeGeometry(arrowShape);
-const BODY_SIZE = 0.34;
-const PATH_WIDTH = 0.18;
-const EDGE_INSET = 0.16;
-const bodyGeometry = new THREE.PlaneGeometry(BODY_SIZE, BODY_SIZE);
+const PATH_WIDTH = 0.26;
+const CONNECTOR_OVERLAP = PATH_WIDTH;
+const EDGE_INSET = CONNECTOR_OVERLAP / 2;
+const HIT_SURFACE_OFFSET = 0.0015;
+const PATH_SURFACE_OFFSET = 0.0025;
+const HEAD_SURFACE_OFFSET = 0.0035;
 const connectorGeometry = new THREE.PlaneGeometry(PATH_WIDTH, 1);
 const hitGeometry = new THREE.PlaneGeometry(0.88, 0.88);
 
@@ -71,7 +73,7 @@ export function createArrowMesh(arrow, gridSize) {
   }
 
   const arrowMesh = new THREE.Mesh(arrowGeometry, material);
-  arrowMesh.position.z = 0.026;
+  arrowMesh.position.z = HEAD_SURFACE_OFFSET;
   arrowMesh.rotation.z = getLocalRotation(arrow.direction);
 
   const headGroup = new THREE.Group();
@@ -89,14 +91,12 @@ export function createArrowMesh(arrow, gridSize) {
 
 function createBodyCell(cell, gridSize, anchor, material, hitMaterial) {
   const cellGroup = new THREE.Group();
-  const body = new THREE.Mesh(bodyGeometry, material);
   const hitMesh = new THREE.Mesh(hitGeometry, hitMaterial);
 
-  body.position.z = 0.018;
-  hitMesh.position.z = 0.012;
+  hitMesh.position.z = HIT_SURFACE_OFFSET;
   cellGroup.position.copy(getFacePosition(cell.face, cell.row, cell.col, gridSize).sub(anchor));
   cellGroup.quaternion.copy(getFaceQuaternion(cell.face));
-  cellGroup.add(hitMesh, body);
+  cellGroup.add(hitMesh);
 
   return cellGroup;
 }
@@ -138,7 +138,7 @@ function createSameFaceConnector(startCell, endCell, gridSize, anchor, material)
   const end = getFaceLocalCoordinates(endCell.row, endCell.col, gridSize);
   const dx = end.x - start.x;
   const dy = end.y - start.y;
-  const length = Math.hypot(dx, dy) + BODY_SIZE;
+  const length = Math.hypot(dx, dy) + CONNECTOR_OVERLAP;
 
   return createSurfaceBar(
     startCell.face,
@@ -163,11 +163,12 @@ function createEdgeStub(fromCell, towardCell, gridSize, anchor, material) {
 
   if (Math.abs(dx) >= Math.abs(dy) && Math.abs(dx) > 0.001) {
     const edgeX = Math.sign(dx) * edgeLimit;
+
     return createSurfaceBar(
       fromCell.face,
       (local.x + edgeX) / 2,
       local.y,
-      Math.abs(edgeX - local.x) + BODY_SIZE,
+      Math.abs(edgeX - local.x) + CONNECTOR_OVERLAP,
       getAngleFromLocalVector(edgeX - local.x, 0),
       anchor,
       material
@@ -176,11 +177,12 @@ function createEdgeStub(fromCell, towardCell, gridSize, anchor, material) {
 
   if (Math.abs(dy) > 0.001) {
     const edgeY = Math.sign(dy) * edgeLimit;
+
     return createSurfaceBar(
       fromCell.face,
       local.x,
       (local.y + edgeY) / 2,
-      Math.abs(edgeY - local.y) + BODY_SIZE,
+      Math.abs(edgeY - local.y) + CONNECTOR_OVERLAP,
       getAngleFromLocalVector(0, edgeY - local.y),
       anchor,
       material
@@ -194,7 +196,7 @@ function createSurfaceBar(face, localX, localY, length, rotationZ, anchor, mater
   const barGroup = new THREE.Group();
   const bar = new THREE.Mesh(connectorGeometry, material);
 
-  bar.position.z = 0.017;
+  bar.position.z = PATH_SURFACE_OFFSET;
   bar.scale.y = length;
   bar.rotation.z = rotationZ;
   barGroup.position.copy(getFacePositionFromLocal(face, localX, localY).sub(anchor));

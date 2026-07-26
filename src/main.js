@@ -48,7 +48,7 @@ function resetGame() {
   }
 
   updateHud();
-  setMessage(`Level: ${level.name}. Click a clear arrow once to let it move until blocked or freed.`);
+  setMessage(`Level: ${level.name}. Click a clear arrow once. Freed arrows leave the cube; blocked arrows return.`);
 }
 
 function populateLevelSelect() {
@@ -111,7 +111,7 @@ function handlePointerUp(event) {
     return;
   }
 
-  if (result.status !== "moved" && result.status !== "freed") {
+  if (result.status !== "returned" && result.status !== "freed") {
     return;
   }
 
@@ -122,7 +122,7 @@ function handlePointerUp(event) {
       ? "You solved the cube!"
       : result.status === "freed"
         ? `Arrow freed in ${result.steps} cell${result.steps === 1 ? "" : "s"}.`
-        : `Arrow moved ${result.steps} cell${result.steps === 1 ? "" : "s"} and stopped.`
+        : `Arrow returned after ${result.steps} cell${result.steps === 1 ? "" : "s"}; path is blocked.`
   );
 }
 
@@ -132,14 +132,31 @@ function pickArrowId(event) {
   pointer.y = -(((event.clientY - bounds.top) / bounds.height) * 2 - 1);
 
   raycaster.setFromCamera(pointer, camera);
-  const intersections = raycaster.intersectObjects([...arrowObjects.values()], true);
-  const hit = intersections[0]?.object;
+  const intersections = raycaster.intersectObjects(scene.children, true);
 
-  let current = hit;
+  for (const { object } of intersections) {
+    if (object.userData.blocksArrowPicking) {
+      return null;
+    }
+
+    const arrowId = getObjectArrowId(object);
+
+    if (arrowId) {
+      return arrowId;
+    }
+  }
+
+  return null;
+}
+
+function getObjectArrowId(object) {
+  let current = object;
+
   while (current) {
     if (current.userData.arrowId) {
       return current.userData.arrowId;
     }
+
     current = current.parent;
   }
 
@@ -237,6 +254,19 @@ function updateArrows(delta) {
 
 function interpolateCells(fromCells, toCells, progress, direction) {
   const eased = easeInOut(progress);
+
+  if (progress >= 1) {
+    return cloneCells(toCells);
+  }
+
+  if (isForwardSnakeStep(fromCells, toCells)) {
+    return interpolateForwardSnakeStep(fromCells, toCells, eased);
+  }
+
+  if (isBackwardSnakeStep(fromCells, toCells)) {
+    return interpolateForwardSnakeStep(toCells, fromCells, 1 - eased);
+  }
+
   const maxLength = Math.max(fromCells.length, toCells.length);
   const cells = [];
 
@@ -260,7 +290,61 @@ function interpolateCells(fromCells, toCells, progress, direction) {
     });
   }
 
-  return progress >= 1 ? cloneCells(toCells) : cells;
+  return cells;
+}
+
+function interpolateForwardSnakeStep(fromCells, toCells, progress) {
+  const path = [...fromCells, toCells.at(-1)];
+  const headDistance = fromCells.length - 1 + progress;
+
+  return compactPathCells([
+    getPathPoint(path, progress),
+    ...path.slice(1, -1).map((cell) => ({ ...cell })),
+    getPathPoint(path, headDistance)
+  ]);
+}
+
+function getPathPoint(path, distance) {
+  const segmentIndex = Math.min(Math.floor(distance), path.length - 2);
+  const amount = distance - segmentIndex;
+
+  return interpolateCell(path[segmentIndex], path[segmentIndex + 1], amount);
+}
+
+function interpolateCell(fromCell, toCell, amount) {
+  if (fromCell.face !== toCell.face) {
+    return amount < 0.5 ? { ...fromCell } : { ...toCell };
+  }
+
+  return {
+    face: fromCell.face,
+    row: lerp(fromCell.row, toCell.row, amount),
+    col: lerp(fromCell.col, toCell.col, amount)
+  };
+}
+
+function isForwardSnakeStep(fromCells, toCells) {
+  if (fromCells.length !== toCells.length || fromCells.length < 2) {
+    return false;
+  }
+
+  return fromCells.slice(1).every((cell, index) => cellsMatch(cell, toCells[index]));
+}
+
+function isBackwardSnakeStep(fromCells, toCells) {
+  if (fromCells.length !== toCells.length || fromCells.length < 2) {
+    return false;
+  }
+
+  return toCells.slice(1).every((cell, index) => cellsMatch(cell, fromCells[index]));
+}
+
+function compactPathCells(cells) {
+  return cells.filter((cell, index) => index === 0 || !cellsMatch(cell, cells[index - 1]));
+}
+
+function cellsMatch(a, b) {
+  return a.face === b.face && a.row === b.row && a.col === b.col;
 }
 
 function getProjectedCell(cell, direction) {

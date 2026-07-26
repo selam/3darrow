@@ -55,16 +55,14 @@ function createCube() {
   const group = new THREE.Group();
   const geometry = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
   const material = new THREE.MeshPhysicalMaterial({
-    color: 0xf4fbff,
+    color: 0xffffff,
     roughness: 0.42,
-    metalness: 0.02,
-    transmission: 0.08,
-    transparent: true,
-    opacity: 0.9
+    metalness: 0.02
   });
   const cube = new THREE.Mesh(geometry, material);
   cube.castShadow = true;
   cube.receiveShadow = true;
+  cube.userData.blocksArrowPicking = true;
 
   const edgeGeometry = new THREE.EdgesGeometry(geometry);
   const edges = new THREE.LineSegments(

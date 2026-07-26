@@ -49,6 +49,7 @@ export class PuzzleState {
     let steps = 0;
     let blockers = [];
     const frames = [];
+    const originalCells = cloneCells(arrow.cells);
 
     while (arrow.active) {
       const nextCell = getNextCell(arrow, this.level.gridSize);
@@ -71,10 +72,23 @@ export class PuzzleState {
       };
     }
 
+    if (arrow.active) {
+      const returnFrames = [...frames, ...frames.slice(0, -1).reverse(), originalCells];
+      restoreArrowCells(arrow, originalCells);
+
+      return {
+        status: "returned",
+        arrow,
+        steps,
+        frames: returnFrames,
+        blockers
+      };
+    }
+
     this.moves += 1;
 
     return {
-      status: arrow.active ? "moved" : "freed",
+      status: "freed",
       arrow,
       steps,
       frames,
@@ -164,6 +178,12 @@ function updateHeadFields(arrow) {
   arrow.face = headCell.face;
   arrow.row = headCell.row;
   arrow.col = headCell.col;
+}
+
+function restoreArrowCells(arrow, cells) {
+  arrow.cells = cloneCells(cells);
+  arrow.active = true;
+  updateHeadFields(arrow);
 }
 
 function getCellKey(cell) {
