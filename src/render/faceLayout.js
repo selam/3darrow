@@ -68,10 +68,16 @@ export function getFacePositionFromLocal(face, x, y) {
     .addScaledVector(layout.up, y);
 }
 
+const FACE_QUATERNIONS = Object.fromEntries(
+  Object.keys(FACE_LAYOUTS).map((face) => {
+    const layout = FACE_LAYOUTS[face];
+    const matrix = new THREE.Matrix4().makeBasis(layout.right, layout.up, layout.normal);
+    return [face, new THREE.Quaternion().setFromRotationMatrix(matrix)];
+  })
+);
+
 export function getFaceQuaternion(face) {
-  const layout = FACE_LAYOUTS[face];
-  const matrix = new THREE.Matrix4().makeBasis(layout.right, layout.up, layout.normal);
-  return new THREE.Quaternion().setFromRotationMatrix(matrix);
+  return FACE_QUATERNIONS[face];
 }
 
 export function getArrowCells(arrow) {
@@ -83,22 +89,18 @@ export function getArrowHeadCell(arrow) {
   return cells[cells.length - 1];
 }
 
+const WORLD_DIRECTIONS = Object.fromEntries(
+  Object.entries(FACE_LAYOUTS).flatMap(([face, layout]) => [
+    [`${face}:up`, layout.up.clone().normalize()],
+    [`${face}:down`, layout.up.clone().multiplyScalar(-1).normalize()],
+    [`${face}:left`, layout.right.clone().multiplyScalar(-1).normalize()],
+    [`${face}:right`, layout.right.clone().normalize()]
+  ])
+);
+
 export function getWorldDirection(arrow) {
   const headCell = getArrowHeadCell(arrow);
-  const layout = FACE_LAYOUTS[headCell.face];
-
-  switch (arrow.direction) {
-    case "up":
-      return layout.up.clone().normalize();
-    case "down":
-      return layout.up.clone().multiplyScalar(-1).normalize();
-    case "left":
-      return layout.right.clone().multiplyScalar(-1).normalize();
-    case "right":
-      return layout.right.clone().normalize();
-    default:
-      return new THREE.Vector3();
-  }
+  return WORLD_DIRECTIONS[`${headCell.face}:${arrow.direction}`] ?? new THREE.Vector3();
 }
 
 export function getLocalRotation(direction) {

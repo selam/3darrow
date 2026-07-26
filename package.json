@@ -1,6 +1,6 @@
 {
   "name": "3darrowpuzzle",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "A 3D cube arrow puzzle prototype built with Three.js.",
   "type": "module",
   "scripts": {

@@ -3,8 +3,10 @@ import "./styles.css";
 import { levels } from "./game/levels.js";
 import { DIRECTION_DELTAS, PuzzleState } from "./game/puzzle.js";
 import { generateRandomLevel } from "./game/randomLevel.js";
-import { createArrowMesh, pulseBlockedArrow, updateBlockedPulse } from "./render/arrowMesh.js";
+import { createArrowBatchRoot, disposeArrowBatch, rebuildArrowBatch } from "./render/arrowBatch.js";
+import { createArrowMesh, disposeArrowMesh, pulseBlockedArrow, syncArrowMesh, updateBlockedPulse } from "./render/arrowMesh.js";
 import { createGridMesh } from "./render/gridMesh.js";
+import { pickCellFromRay } from "./render/pickCell.js";
 import { createGameScene } from "./render/scene.js";
 
 const canvas = document.querySelector("#game-canvas");
@@ -20,8 +22,8 @@ const MAX_CLICK_DRAG = 6;
 const MIN_RANDOM_GRID_SIZE = 3;
 const MAX_RANDOM_GRID_SIZE = 500;
 const DEFAULT_STEP_DURATION = 0.18;
-const MAX_TOTAL_ANIMATION_DURATION = 1.25;
-const MIN_STEP_DURATION = 0.012;
+const MAX_TOTAL_ANIMATION_DURATION = 1.0;
+const MIN_STEP_DURATION = 0.01;
 
 let currentLevelIndex = 0;
 let level = levels[currentLevelIndex];
@@ -31,13 +33,17 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const clock = new THREE.Clock();
 const gridLayer = new THREE.Group();
-const arrowLayer = new THREE.Group();
-const arrowObjects = new Map();
+const staticArrowLayer = createArrowBatchRoot();
+const liveArrowLayer = new THREE.Group();
+const liveArrowMeshes = new Map();
+const liveArrowIds = new Set();
+const cellOwnerByKey = new Map();
 const activeAnimations = [];
 let pointerStart = null;
 let showGrid = false;
+let hasActivePulse = false;
 
-scene.add(gridLayer, arrowLayer);
+scene.add(gridLayer, staticArrowLayer, liveArrowLayer);
 populateLevelSelect();
 resetButton.addEventListener("click", resetGame);
 randomButton.addEventListener("click", handleRandomLevel);
@@ -52,16 +58,13 @@ animate();
 function resetGame() {
   puzzle.reset();
   activeAnimations.length = 0;
-  arrowObjects.clear();
-  arrowLayer.clear();
+  hasActivePulse = false;
+  clearLiveArrows();
+  disposeArrowBatch(staticArrowLayer);
   redrawGrid();
-
-  for (const arrow of puzzle.getActiveArrows()) {
-    const mesh = createArrowMesh(arrow, level.gridSize);
-    arrowObjects.set(arrow.id, mesh);
-    arrowLayer.add(mesh);
-  }
-
+  rebuildStaticArrowBatch();
+  rebuildCellOwnerIndex();
+  updateRendererBudget();
   updateHud();
   setMessage(`Level: ${level.name}. Click a clear arrow once. Freed arrows leave the cube; blocked arrows return.`);
 }
@@ -157,17 +160,19 @@ function handlePointerUp(event) {
     return;
   }
 
-  const arrowMesh = arrowObjects.get(arrowId);
+  const arrow = puzzle.getArrow(arrowId);
 
-  if (!arrowMesh) {
+  if (!arrow) {
     return;
   }
 
-  const startCells = cloneCells(puzzle.getArrow(arrowId).cells);
+  const startCells = cloneCells(arrow.cells);
   const result = puzzle.tryFreeArrow(arrowId);
 
   if (result.status === "blocked") {
+    const arrowMesh = promoteLiveArrow(arrow);
     pulseBlockedArrow(arrowMesh);
+    hasActivePulse = true;
     setMessage(`Blocked by ${result.blockers.length} arrow${result.blockers.length === 1 ? "" : "s"}.`);
     return;
   }
@@ -176,6 +181,7 @@ function handlePointerUp(event) {
     return;
   }
 
+  promoteLiveArrow(result.arrow);
   playSnakeAnimation(result, startCells);
   updateHud();
   setMessage(
@@ -193,35 +199,80 @@ function pickArrowId(event) {
   pointer.y = -(((event.clientY - bounds.top) / bounds.height) * 2 - 1);
 
   raycaster.setFromCamera(pointer, camera);
-  const intersections = raycaster.intersectObjects(scene.children, true);
+  const cell = pickCellFromRay(raycaster.ray, level.gridSize);
 
-  for (const { object } of intersections) {
-    if (object.userData.blocksArrowPicking) {
-      return null;
-    }
-
-    const arrowId = getObjectArrowId(object);
-
-    if (arrowId) {
-      return arrowId;
-    }
+  if (!cell) {
+    return null;
   }
 
-  return null;
+  return cellOwnerByKey.get(getCellKey(cell)) ?? null;
 }
 
-function getObjectArrowId(object) {
-  let current = object;
+function rebuildCellOwnerIndex() {
+  cellOwnerByKey.clear();
 
-  while (current) {
-    if (current.userData.arrowId) {
-      return current.userData.arrowId;
+  for (const arrow of puzzle.getActiveArrows()) {
+    for (const cell of arrow.cells) {
+      cellOwnerByKey.set(getCellKey(cell), arrow.id);
     }
+  }
+}
 
-    current = current.parent;
+function getCellKey(cell) {
+  return `${cell.face}:${cell.row}:${cell.col}`;
+}
+
+function updateRendererBudget() {
+  const arrowCount = puzzle.getActiveArrows().length;
+  const pixelRatio =
+    arrowCount > 400 ? 1 : arrowCount > 180 ? Math.min(window.devicePixelRatio, 1.25) : Math.min(window.devicePixelRatio, 2);
+  renderer.setPixelRatio(pixelRatio);
+}
+
+function rebuildStaticArrowBatch() {
+  rebuildArrowBatch(staticArrowLayer, puzzle.getActiveArrows(), level.gridSize, liveArrowIds);
+}
+
+function promoteLiveArrow(arrow) {
+  const existing = liveArrowMeshes.get(arrow.id);
+
+  if (existing) {
+    syncArrowMesh(existing, arrow, arrow.cells, level.gridSize);
+    return existing;
   }
 
-  return null;
+  liveArrowIds.add(arrow.id);
+  rebuildStaticArrowBatch();
+
+  const mesh = createArrowMesh(arrow, level.gridSize);
+  liveArrowMeshes.set(arrow.id, mesh);
+  liveArrowLayer.add(mesh);
+  return mesh;
+}
+
+function demoteLiveArrow(arrowId) {
+  const mesh = liveArrowMeshes.get(arrowId);
+
+  if (mesh) {
+    disposeArrowMesh(mesh);
+    liveArrowMeshes.delete(arrowId);
+  }
+
+  liveArrowIds.delete(arrowId);
+}
+
+function clearLiveArrows() {
+  for (const mesh of liveArrowMeshes.values()) {
+    disposeArrowMesh(mesh);
+  }
+
+  liveArrowMeshes.clear();
+  liveArrowIds.clear();
+  liveArrowLayer.clear();
+}
+
+function isAnimatingArrow(arrowId) {
+  return activeAnimations.some((animation) => animation.arrow.id === arrowId);
 }
 
 function updateHud() {
@@ -233,37 +284,35 @@ function setMessage(message) {
   messageEl.textContent = message;
 }
 
-function redrawArrow(arrow) {
-  redrawArrowCells(arrow, arrow.cells);
-}
-
 function redrawArrowCells(arrow, cells) {
-  const currentMesh = arrowObjects.get(arrow.id);
-
-  if (currentMesh) {
-    arrowLayer.remove(currentMesh);
-    arrowObjects.delete(arrow.id);
-  }
+  const currentMesh = liveArrowMeshes.get(arrow.id);
 
   if (cells.length === 0) {
+    demoteLiveArrow(arrow.id);
     return;
   }
 
-  const nextMesh = createArrowMesh(
-    {
-      ...arrow,
-      active: true,
-      cells
-    },
-    level.gridSize
-  );
-  arrowObjects.set(arrow.id, nextMesh);
-  arrowLayer.add(nextMesh);
+  const arrowState = {
+    ...arrow,
+    active: true,
+    cells
+  };
+
+  if (currentMesh) {
+    syncArrowMesh(currentMesh, arrowState, cells, level.gridSize);
+    return;
+  }
+
+  liveArrowIds.add(arrow.id);
+  const nextMesh = createArrowMesh(arrowState, level.gridSize);
+  liveArrowMeshes.set(arrow.id, nextMesh);
+  liveArrowLayer.add(nextMesh);
 }
 
 function playSnakeAnimation(result, startCells) {
   if (!result.frames || result.frames.length === 0) {
-    redrawArrow(result.arrow);
+    demoteLiveArrow(result.arrow.id);
+    rebuildStaticArrowBatch();
     return;
   }
 
@@ -277,16 +326,18 @@ function playSnakeAnimation(result, startCells) {
 }
 
 function getStepDuration(frameCount) {
+  // Keep long exit paths on large grids from feeling sluggish.
+  const totalBudget = Math.max(0.45, MAX_TOTAL_ANIMATION_DURATION * (10 / Math.max(level.gridSize, 10)));
   return Math.max(
     MIN_STEP_DURATION,
-    Math.min(DEFAULT_STEP_DURATION, MAX_TOTAL_ANIMATION_DURATION / Math.max(frameCount, 1))
+    Math.min(DEFAULT_STEP_DURATION, totalBudget / Math.max(frameCount, 1))
   );
 }
 
 function animate() {
   requestAnimationFrame(animate);
 
-  const delta = Math.min(clock.getDelta(), 0.04);
+  const delta = Math.min(clock.getDelta(), 0.05);
   resize();
   controls.update();
   updateArrows(delta);
@@ -294,8 +345,24 @@ function animate() {
 }
 
 function updateArrows(delta) {
-  for (const group of arrowObjects.values()) {
-    updateBlockedPulse(group);
+  let batchNeedsRefresh = false;
+
+  if (hasActivePulse) {
+    let pulseStillActive = false;
+
+    for (const [arrowId, group] of liveArrowMeshes.entries()) {
+      if (updateBlockedPulse(group)) {
+        pulseStillActive = true;
+        continue;
+      }
+
+      if (!isAnimatingArrow(arrowId)) {
+        demoteLiveArrow(arrowId);
+        batchNeedsRefresh = true;
+      }
+    }
+
+    hasActivePulse = pulseStillActive;
   }
 
   for (let index = activeAnimations.length - 1; index >= 0; index -= 1) {
@@ -313,10 +380,17 @@ function updateArrows(delta) {
       animation.elapsed = 0;
 
       if (animation.transitionIndex >= animation.keyframes.length - 1) {
-        redrawArrowCells(animation.arrow, animation.arrow.active ? animation.keyframes.at(-1) : []);
+        demoteLiveArrow(animation.arrow.id);
         activeAnimations.splice(index, 1);
+        batchNeedsRefresh = true;
+        rebuildCellOwnerIndex();
+        updateRendererBudget();
       }
     }
+  }
+
+  if (batchNeedsRefresh) {
+    rebuildStaticArrowBatch();
   }
 }
 

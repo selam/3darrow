@@ -10,6 +10,7 @@ export function createGameScene(canvas) {
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.sortObjects = false;
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 100);
@@ -54,10 +55,10 @@ export function createGameScene(canvas) {
 function createCube() {
   const group = new THREE.Group();
   const geometry = new THREE.BoxGeometry(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
-  const material = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    roughness: 0.42,
-    metalness: 0.02
+  // Basic material keeps large-board frames cheap; lighting still reads via the scene lights
+  // on edges/arrows more than on the cube fill.
+  const material = new THREE.MeshLambertMaterial({
+    color: 0xffffff
   });
   const cube = new THREE.Mesh(geometry, material);
   cube.castShadow = true;
