@@ -2,7 +2,9 @@ import * as THREE from "three";
 import "./styles.css";
 import { levels } from "./game/levels.js";
 import { DIRECTION_DELTAS, PuzzleState } from "./game/puzzle.js";
+import { generateRandomLevel } from "./game/randomLevel.js";
 import { createArrowMesh, pulseBlockedArrow, updateBlockedPulse } from "./render/arrowMesh.js";
+import { createGridMesh } from "./render/gridMesh.js";
 import { createGameScene } from "./render/scene.js";
 
 const canvas = document.querySelector("#game-canvas");
@@ -10,8 +12,13 @@ const movesEl = document.querySelector("#moves");
 const remainingEl = document.querySelector("#remaining");
 const messageEl = document.querySelector("#message");
 const resetButton = document.querySelector("#reset");
+const randomButton = document.querySelector("#random");
+const toggleGridButton = document.querySelector("#toggle-grid");
 const levelSelect = document.querySelector("#level-select");
+const gridSizeInput = document.querySelector("#grid-size-input");
 const MAX_CLICK_DRAG = 6;
+const MIN_RANDOM_GRID_SIZE = 3;
+const MAX_RANDOM_GRID_SIZE = 500;
 
 let currentLevelIndex = 0;
 let level = levels[currentLevelIndex];
@@ -20,14 +27,18 @@ const { renderer, scene, camera, controls, resize } = createGameScene(canvas);
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const clock = new THREE.Clock();
+const gridLayer = new THREE.Group();
 const arrowLayer = new THREE.Group();
 const arrowObjects = new Map();
 const activeAnimations = [];
 let pointerStart = null;
+let showGrid = false;
 
-scene.add(arrowLayer);
+scene.add(gridLayer, arrowLayer);
 populateLevelSelect();
 resetButton.addEventListener("click", resetGame);
+randomButton.addEventListener("click", handleRandomLevel);
+toggleGridButton.addEventListener("click", handleToggleGrid);
 levelSelect.addEventListener("change", handleLevelChange);
 canvas.addEventListener("pointerdown", handlePointerDown);
 canvas.addEventListener("pointerup", handlePointerUp);
@@ -40,6 +51,7 @@ function resetGame() {
   activeAnimations.length = 0;
   arrowObjects.clear();
   arrowLayer.clear();
+  redrawGrid();
 
   for (const arrow of puzzle.getActiveArrows()) {
     const mesh = createArrowMesh(arrow, level.gridSize);
@@ -65,6 +77,52 @@ function handleLevelChange() {
   level = levels[currentLevelIndex];
   puzzle = new PuzzleState(level);
   resetGame();
+}
+
+function handleRandomLevel() {
+  if (activeAnimations.length > 0) {
+    return;
+  }
+
+  const templateLevel = levels[currentLevelIndex];
+  const gridSize = getSelectedRandomGridSize();
+
+  try {
+    level = generateRandomLevel(templateLevel, gridSize);
+    puzzle = new PuzzleState(level);
+    resetGame();
+    setMessage(`Generated ${level.name}. Reset keeps this random board; choose Random again for a new one.`);
+  } catch (error) {
+    setMessage(error instanceof Error ? error.message : "Could not generate a random level.");
+  }
+}
+
+function handleToggleGrid() {
+  showGrid = !showGrid;
+  redrawGrid();
+  updateGridButton();
+}
+
+function redrawGrid() {
+  gridLayer.clear();
+
+  if (showGrid) {
+    gridLayer.add(createGridMesh(level.gridSize));
+  }
+}
+
+function updateGridButton() {
+  toggleGridButton.textContent = showGrid ? "Hide Grid" : "Show Grid";
+}
+
+function getSelectedRandomGridSize() {
+  const value = Math.trunc(Number(gridSizeInput.value));
+  const gridSize = Number.isFinite(value)
+    ? Math.min(Math.max(value, MIN_RANDOM_GRID_SIZE), MAX_RANDOM_GRID_SIZE)
+    : MIN_RANDOM_GRID_SIZE;
+
+  gridSizeInput.value = gridSize.toString();
+  return gridSize;
 }
 
 function handlePointerDown(event) {

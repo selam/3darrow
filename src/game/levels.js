@@ -126,28 +126,32 @@ export const levels = [
 
 validateLevels(levels);
 
+export function validateLevel(level) {
+  const occupiedCells = new Map();
+  const overlaps = [];
+
+  for (const arrow of level.arrows) {
+    for (const cell of getArrowPathCells(arrow, level.gridSize)) {
+      const key = getCellKey(cell);
+      const occupyingArrowId = occupiedCells.get(key);
+
+      if (occupyingArrowId) {
+        overlaps.push(`${key} is used by ${occupyingArrowId} and ${arrow.id}`);
+        continue;
+      }
+
+      occupiedCells.set(key, arrow.id);
+    }
+  }
+
+  if (overlaps.length > 0) {
+    throw new Error(`Level "${level.id}" has overlapping arrows: ${overlaps.join("; ")}`);
+  }
+}
+
 function validateLevels(levelsToValidate) {
   for (const level of levelsToValidate) {
-    const occupiedCells = new Map();
-    const overlaps = [];
-
-    for (const arrow of level.arrows) {
-      for (const cell of getArrowPathCells(arrow, level.gridSize)) {
-        const key = getCellKey(cell);
-        const occupyingArrowId = occupiedCells.get(key);
-
-        if (occupyingArrowId) {
-          overlaps.push(`${key} is used by ${occupyingArrowId} and ${arrow.id}`);
-          continue;
-        }
-
-        occupiedCells.set(key, arrow.id);
-      }
-    }
-
-    if (overlaps.length > 0) {
-      throw new Error(`Level "${level.id}" has overlapping arrows: ${overlaps.join("; ")}`);
-    }
+    validateLevel(level);
   }
 }
 
@@ -228,13 +232,22 @@ function getCrossFaceStubCells(fromCell, towardCell, gridSize) {
 
 function getFacePosition(cell, gridSize) {
   const layout = FACE_LAYOUTS[cell.face];
-  const localX = (cell.col - (gridSize - 1) / 2) * GRID_SPACING;
-  const localY = ((gridSize - 1) / 2 - cell.row) * GRID_SPACING;
+  const spacing = getGridSpacing(gridSize);
+  const localX = (cell.col - (gridSize - 1) / 2) * spacing;
+  const localY = ((gridSize - 1) / 2 - cell.row) * spacing;
 
   return addVectors(
     addVectors(scaleVector(layout.normal, FACE_OFFSET), scaleVector(layout.right, localX)),
     scaleVector(layout.up, localY)
   );
+}
+
+function getGridSpacing(gridSize) {
+  if (gridSize <= 1) {
+    return 0;
+  }
+
+  return CUBE_SIZE / gridSize;
 }
 
 function getRange(start, end) {

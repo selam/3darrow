@@ -44,10 +44,20 @@ export function getFacePosition(face, row, col, gridSize) {
 }
 
 export function getFaceLocalCoordinates(row, col, gridSize) {
+  const spacing = getGridSpacing(gridSize);
+
   return {
-    x: (col - (gridSize - 1) / 2) * GRID_SPACING,
-    y: ((gridSize - 1) / 2 - row) * GRID_SPACING
+    x: (col - (gridSize - 1) / 2) * spacing,
+    y: ((gridSize - 1) / 2 - row) * spacing
   };
+}
+
+export function getGridSpacing(gridSize) {
+  if (gridSize <= 1) {
+    return 0;
+  }
+
+  return CUBE_SIZE / gridSize;
 }
 
 export function getFacePositionFromLocal(face, x, y) {
