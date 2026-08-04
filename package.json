@@ -3,6 +3,7 @@
   "version": "0.0.6",
   "description": "A 3D cube arrow puzzle prototype built with Three.js.",
   "type": "module",
+  "homepage": "https://selam.github.io/3darrow/",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
