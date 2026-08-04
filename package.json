@@ -6,8 +6,9 @@
   "homepage": "https://selam.github.io/3darrow/",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "build": "vite build --base=./",
     "preview": "vite preview --host 0.0.0.0",
+    "predeploy": "npm run build",
     "deploy": "gh-pages -d dist"
   },
   "keywords": [],
