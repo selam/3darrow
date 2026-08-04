@@ -2,31 +2,40 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>3D Arrow Puzzle</title>
   </head>
   <body>
     <main id="app">
       <section class="hud" aria-label="Game status">
-        <div>
-          <p class="eyebrow">3D Arrow Puzzle</p>
-          <h1>Free every arrow</h1>
+        <div class="hud-main">
+          <div class="hud-title">
+            <p class="eyebrow">3D Arrow Puzzle</p>
+            <h1>Free every arrow</h1>
+          </div>
+          <div class="stats">
+            <span>Moves <strong id="moves">0</strong></span>
+            <span>Remaining <strong id="remaining">0</strong></span>
+          </div>
+          <button id="menu-toggle" class="menu-toggle" type="button" aria-expanded="false" aria-controls="hud-controls">
+            Menu
+          </button>
         </div>
-        <div class="stats">
-          <span>Moves <strong id="moves">0</strong></span>
-          <span>Remaining <strong id="remaining">0</strong></span>
+        <div class="hud-controls" id="hud-controls">
+          <label class="level-picker">
+            Level
+            <select id="level-select"></select>
+          </label>
+          <label class="level-picker">
+            Grid
+            <input id="grid-size-input" type="number" min="15" max="30" step="1" value="30" inputmode="numeric" />
+          </label>
+          <div class="hud-buttons">
+            <button id="toggle-grid" type="button">Show Grid</button>
+            <button id="random" type="button">Random</button>
+            <button id="reset" type="button">Reset</button>
+          </div>
         </div>
-        <label class="level-picker">
-          Level
-          <select id="level-select"></select>
-        </label>
-        <label class="level-picker">
-          Grid
-          <input id="grid-size-input" type="number" min="15" max="30" step="1" value="30" />
-        </label>
-        <button id="toggle-grid" type="button">Show Grid</button>
-        <button id="random" type="button">Random</button>
-        <button id="reset" type="button">Reset</button>
       </section>
       <p id="message" class="message" role="status">Click an unblocked arrow to slide it free.</p>
       <canvas id="game-canvas" aria-label="3D arrow puzzle game"></canvas>

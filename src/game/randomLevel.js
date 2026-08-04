@@ -28,6 +28,9 @@ const DIFFICULTY_PROFILES = {
       spiral: 0.1,
       P: 0.04,
       G: 0.04,
+      tallC: 0.06,
+      coil: 0.02,
+      zigzag: 0.08,
       wrap: 0.12
     }
   },
@@ -48,6 +51,9 @@ const DIFFICULTY_PROFILES = {
       spiral: 0.18,
       P: 0.08,
       G: 0.08,
+      tallC: 0.08,
+      coil: 0.05,
+      zigzag: 0.1,
       wrap: 0.12
     }
   },
@@ -68,6 +74,9 @@ const DIFFICULTY_PROFILES = {
       spiral: 0.24,
       P: 0.12,
       G: 0.16,
+      tallC: 0.14,
+      coil: 0.1,
+      zigzag: 0.12,
       wrap: 0.42
     }
   }
@@ -78,30 +87,33 @@ const DEFAULT_PROFILE = DIFFICULTY_PROFILES["medium-wraps"];
 const LARGE_GRID_MIN_SIZE = 15;
 const LARGE_GRID_PROFILES = {
   "easy-paths": {
-    coverage: 0.82,
-    shortWeight: 0.07,
-    mediumWeight: 0.53,
-    longWeight: 0.4,
+    fillRatio: 0.74,
+    coverage: 0.88,
+    shortWeight: 0.04,
+    mediumWeight: 0.3,
+    longWeight: 0.22,
     wrapChance: 0.06,
-    minInitialFreeRatio: 0.16,
+    minInitialFreeRatio: 0.1,
     maxInitialFreeRatio: 0.6
   },
   "medium-wraps": {
-    coverage: 0.9,
-    shortWeight: 0.06,
-    mediumWeight: 0.5,
-    longWeight: 0.44,
+    fillRatio: 0.8,
+    coverage: 0.93,
+    shortWeight: 0.035,
+    mediumWeight: 0.28,
+    longWeight: 0.25,
     wrapChance: 0.11,
-    minInitialFreeRatio: 0.14,
+    minInitialFreeRatio: 0.07,
     maxInitialFreeRatio: 0.56
   },
   "hard-six-face": {
-    coverage: 0.98,
-    shortWeight: 0.05,
-    mediumWeight: 0.47,
-    longWeight: 0.48,
+    fillRatio: 0.85,
+    coverage: 0.97,
+    shortWeight: 0.03,
+    mediumWeight: 0.27,
+    longWeight: 0.27,
     wrapChance: 0.18,
-    minInitialFreeRatio: 0.1,
+    minInitialFreeRatio: 0.04,
     maxInitialFreeRatio: 0.52
   }
 };
@@ -164,18 +176,24 @@ function generateLargeRandomLevel(templateLevel, gridSize) {
 
 function createLargeCandidateLevel(templateLevel, gridSize, profile) {
   const occupiedCells = new Set();
+  const chainTracker = createChainTracker(gridSize);
+  occupiedCells.onPlaced = chainTracker.onPlaced;
+  occupiedCells.tryChain = chainTracker.tryChain;
   const arrows = [];
   const templateColors = templateLevel.arrows.map((arrow) => arrow.color).filter(Boolean);
   const colors = templateColors.length > 0 ? templateColors : ARROW_COLORS;
   const masks = Object.fromEntries(FACES.map((face) => [face, buildFaceMask(face, gridSize, profile)]));
 
+  // Probe-based buckets run first while the board is sparse (probing gets expensive
+  // as density rises); structured packers then fill the rest much more cheaply.
   placeLargeBucket("long", masks, gridSize, profile, occupiedCells, arrows, colors);
-  packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors);
-  packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors);
   placeLargeBucket("medium", masks, gridSize, profile, occupiedCells, arrows, colors);
   placeLargeBucket("short", masks, gridSize, profile, occupiedCells, arrows, colors);
 
+  packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors);
+  packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors);
   fillLargeMaskGaps(masks, gridSize, profile, occupiedCells, arrows, colors);
+  packRemainingFreeCells(gridSize, profile, occupiedCells, arrows, colors);
 
   if (arrows.length < profile.minArrows) {
     throw new Error("Could not place enough large-grid random arrows.");
@@ -193,15 +211,15 @@ function createLargeCandidateLevel(templateLevel, gridSize, profile) {
 
 function getLargeGridProfile(templateLevel, gridSize) {
   const base = LARGE_GRID_PROFILES[templateLevel.id] ?? DEFAULT_LARGE_GRID_PROFILE;
-  const targetCells = Math.floor(FACES.length * gridSize * gridSize * base.coverage);
+  const targetCells = Math.floor(FACES.length * gridSize * gridSize * base.fillRatio);
   const longMin = Math.max(8, Math.floor(gridSize * 0.55));
 
   return {
     ...base,
     targetCells,
     candidateAttempts: 3,
-    minOccupiedCells: Math.floor(targetCells * 0.58),
-    maxPlacementAttempts: Math.floor(targetCells * 1.1),
+    minOccupiedCells: Math.floor(targetCells * 0.94),
+    maxPlacementAttempts: Math.floor(targetCells * 0.9),
     minArrows: Math.floor(gridSize * 5.2),
     minLongArrows: Math.max(8, Math.floor(gridSize * 0.8)),
     minShortArrows: Math.max(10, Math.floor(gridSize * 0.7)),
@@ -214,7 +232,10 @@ function getLargeGridProfile(templateLevel, gridSize) {
 }
 
 function buildFaceMask(face, gridSize, profile) {
-  const target = Math.floor(gridSize * gridSize * randomBetween(profile.coverage * 0.86, profile.coverage * 1.1));
+  const target = Math.min(
+    gridSize * gridSize,
+    Math.floor(gridSize * gridSize * randomBetween(profile.coverage * 0.86, profile.coverage * 1.1))
+  );
   const mask = new Set();
   const frontier = [];
   const center = (gridSize - 1) / 2;
@@ -331,9 +352,9 @@ function placeLargeBucket(bucket, masks, gridSize, profile, occupiedCells, arrow
 }
 
 function fillLargeMaskGaps(masks, gridSize, profile, occupiedCells, arrows, colors) {
-  const buckets = ["medium", "long", "medium", "short"];
+  const buckets = ["short", "medium", "short", "long"];
   let attempts = 0;
-  const randomFillAttempts = Math.floor(profile.maxPlacementAttempts * 0.35);
+  const randomFillAttempts = Math.floor(profile.maxPlacementAttempts * 0.12);
 
   while (occupiedCells.size < profile.minOccupiedCells && attempts < randomFillAttempts) {
     const bucket = buckets[attempts % buckets.length];
@@ -345,15 +366,46 @@ function fillLargeMaskGaps(masks, gridSize, profile, occupiedCells, arrows, colo
   packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors);
 }
 
+// Mask-free sweep that packs leftover free cells so the board actually reaches the
+// profile fill ratio instead of stalling inside the mask. Landlocked runs (occupied
+// cells on both sides) get filled via one-way blocking chains: commitArrow asks the
+// chain tracker whether pointing into the current blockers keeps the solve order
+// acyclic, so dense boards stay provably solvable.
+const LEFTOVER_LINE_PROFILE = { minSegment: 2, maxSegmentsPerBand: 4, leftoverBendChance: 0.85 };
+
+function packRemainingFreeCells(gridSize, profile, occupiedCells, arrows, colors) {
+  for (let pass = 0; pass < 4 && occupiedCells.size < profile.targetCells; pass += 1) {
+    const before = occupiedCells.size;
+
+    for (const face of shuffle(FACES)) {
+      for (const horizontal of shuffle([true, false])) {
+        for (const fixed of shuffle([...Array(gridSize).keys()])) {
+          if (occupiedCells.size >= profile.targetCells) {
+            return;
+          }
+
+          packLine(face, fixed, horizontal, gridSize, LEFTOVER_LINE_PROFILE, occupiedCells, arrows, colors);
+        }
+      }
+
+      fillEdgeLeftovers(face, gridSize, occupiedCells, arrows, colors);
+    }
+
+    if (occupiedCells.size === before) {
+      break;
+    }
+  }
+}
+
 function packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors) {
-  const shapeNames = ["meander", "spiral", "G", "P", "S", "Z", "C", "U"];
+  const shapeNames = ["meander", "spiral", "coil", "tallC", "zigzag", "G", "P", "S", "Z", "C", "U", "hairpin"];
   const attempts = Math.floor(gridSize * FACES.length * 5);
 
   for (let attempt = 0; attempt < attempts && occupiedCells.size < profile.minOccupiedCells; attempt += 1) {
     const face = FACES[randomInt(FACES.length)];
     const horizontal = Math.random() < 0.5;
-    const height = randomIntInclusive(2, Math.min(4, gridSize));
-    const width = randomIntInclusive(5, Math.min(14, gridSize));
+    const height = randomIntInclusive(2, Math.min(6, gridSize));
+    const width = randomIntInclusive(5, Math.min(18, gridSize));
     const start = randomInt(gridSize - height + 1);
     const segmentStart = randomInt(gridSize - width + 1);
     const segment = { start: segmentStart, end: segmentStart + width - 1 };
@@ -452,8 +504,15 @@ function packDenseRun(face, fixed, horizontal, run, gridSize, profile, occupiedC
     }
 
     const segment = { start: cursor, end: cursor + length - 1 };
+    const exitAtEnd = Math.random() < 0.5;
 
     if (
+      (length >= 4 &&
+        Math.random() < 0.5 &&
+        tryPlaceLineStair(face, fixed, horizontal, segment, exitAtEnd, gridSize, occupiedCells, arrows, colors)) ||
+      (length >= 3 &&
+        Math.random() < 0.45 &&
+        tryPlaceLineL(face, fixed, horizontal, segment, exitAtEnd, gridSize, occupiedCells, arrows, colors)) ||
       packLineRange(face, fixed, horizontal, segment, true, gridSize, occupiedCells, arrows, colors) ||
       packLineRange(face, fixed, horizontal, segment, false, gridSize, occupiedCells, arrows, colors)
     ) {
@@ -471,14 +530,14 @@ function tryPlaceLargeArrow(bucket, masks, gridSize, profile, occupiedCells, arr
   const faces = shuffle(FACES);
 
   for (const face of faces) {
-    for (let attempt = 0; attempt < 16; attempt += 1) {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
       const head = randomFreeMaskCell(face, masks[face], gridSize, occupiedCells);
 
       if (!head) {
         continue;
       }
 
-      const directions = chooseExitDirectionsForHead(head, bucket, gridSize, occupiedCells);
+      const directions = chooseExitDirectionsForHead(head, bucket, gridSize);
 
       for (const direction of directions) {
         const pathFromHead = buildLargePathFromHead(
@@ -505,8 +564,9 @@ function tryPlaceLargeArrow(bucket, masks, gridSize, profile, occupiedCells, arr
           continue;
         }
 
-        pushArrow(arrows, colors, direction, cells, occupiedCells);
-        return cells.length;
+        if (commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize)) {
+          return cells.length;
+        }
       }
     }
   }
@@ -528,17 +588,21 @@ function randomFreeMaskCell(face, mask, gridSize, occupiedCells) {
   for (const key of mask) {
     if (!occupiedCells.has(key)) {
       freeCells.push(cellFromKey(key));
+
+      // Sampling only needs a handful of candidates; scanning a full mask on a
+      // nearly-packed face once per probe is the main generator hotspot.
+      if (freeCells.length >= 240) {
+        break;
+      }
     }
   }
 
   return freeCells.length > 0 ? freeCells[randomInt(freeCells.length)] : null;
 }
 
-function chooseExitDirectionsForHead(head, bucket, gridSize, occupiedCells) {
+function chooseExitDirectionsForHead(head, bucket, gridSize) {
   const minExitRun = bucket === "long" ? Math.max(2, Math.floor(gridSize / 5)) : bucket === "medium" ? 1 : 0;
-  return shuffle(DIRECTIONS).filter(
-    (direction) => distanceToEdge(head, direction, gridSize) >= minExitRun && isExitRayClear(head, direction, gridSize, occupiedCells)
-  );
+  return shuffle(DIRECTIONS).filter((direction) => distanceToEdge(head, direction, gridSize) >= minExitRun);
 }
 
 function buildLargePathFromHead(head, exitDirection, desiredLength, bucket, masks, gridSize, occupiedCells) {
@@ -546,25 +610,30 @@ function buildLargePathFromHead(head, exitDirection, desiredLength, bucket, mask
   const localOccupied = new Set([getCellKey(head)]);
   let cursor = head;
   let growDirection = OPPOSITE_DIRECTION[exitDirection];
+  const wrapBias = bucket === "long" ? 0.45 : bucket === "medium" ? 0.25 : 0.08;
 
   while (cells.length < desiredLength) {
     const candidates = getGrowthDirections(growDirection, exitDirection, bucket)
-      .map((direction) => ({ direction, cell: stepSameFace(cursor, direction, gridSize) }))
-      .filter(({ cell }) => {
-        if (!cell) {
+      .map((direction) => ({ direction, step: stepAcrossSurface(cursor, direction, gridSize) }))
+      .filter(({ step }) => {
+        if (!step) {
           return false;
         }
 
-        const key = getCellKey(cell);
-        return masks[cell.face].has(key) && !occupiedCells.has(key) && !localOccupied.has(key);
+        const key = getCellKey(step.cell);
+        return masks[step.cell.face].has(key) && !occupiedCells.has(key) && !localOccupied.has(key);
       });
 
     if (candidates.length === 0) {
       break;
     }
 
-    const choice = candidates[0];
-    cursor = choice.cell;
+    const sameFace = candidates.filter((candidate) => !candidate.step.wrapped);
+    const wrapped = candidates.filter((candidate) => candidate.step.wrapped);
+    const preferWrap = wrapped.length > 0 && (sameFace.length === 0 || Math.random() < wrapBias);
+    const pool = preferWrap ? wrapped : sameFace.length > 0 ? sameFace : wrapped;
+    const choice = pool[0];
+    cursor = choice.step.cell;
     growDirection = choice.direction;
     localOccupied.add(getCellKey(cursor));
     cells.push(cursor);
@@ -631,7 +700,7 @@ export function analyzeRandomLevel(level) {
   const score =
     (solution.solved ? 1000 : 0) +
     Math.min(250, solution.moves) +
-    Math.min(360, occupiedRatio * 520) +
+    Math.min(360, occupiedRatio * 440) +
     Math.min(160, longArrows * 5) +
     Math.min(120, shortArrows * 2) +
     Math.min(80, wrapArrows * 8) -
@@ -931,6 +1000,15 @@ function tryPlaceShape(context) {
     case "G":
       cells = buildGCells(context);
       break;
+    case "tallC":
+      cells = buildTallCCells(context);
+      break;
+    case "coil":
+      cells = buildCoilCells(context);
+      break;
+    case "zigzag":
+      cells = buildZigzagCells(context);
+      break;
     case "wrap":
       return tryPlaceWrapBand(context);
     case "straight":
@@ -950,14 +1028,7 @@ function tryPlaceShape(context) {
     return false;
   }
 
-  const head = cells[cells.length - 1];
-
-  if (!isExitRayClear(head, direction, gridSize, occupiedCells)) {
-    return false;
-  }
-
-  pushArrow(arrows, colors, direction, cells, occupiedCells);
-  return true;
+  return commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize);
 }
 
 function chooseShape(profile, height, width) {
@@ -969,9 +1040,14 @@ function chooseShape(profile, height, width) {
     weights.spiral *= 1.2;
   }
 
+  if (height < 4) {
+    weights.coil = 0;
+  }
+
   if (height < 3) {
     weights.P = 0;
     weights.G = 0;
+    weights.tallC = 0;
     weights.spiral *= 0.25;
     weights.meander *= 0.85;
   }
@@ -983,6 +1059,11 @@ function chooseShape(profile, height, width) {
     weights.U = 0;
     weights.C = 0;
     weights.Z = 0;
+    weights.zigzag = 0;
+  }
+
+  if (width < 7) {
+    weights.coil = 0;
   }
 
   if (width < 5) {
@@ -997,6 +1078,7 @@ function chooseShape(profile, height, width) {
     weights.G = 0;
     weights.C *= 0.5;
     weights.spiral = 0;
+    weights.zigzag = 0;
   }
 
   if (width < 3) {
@@ -1387,6 +1469,92 @@ function buildGCells({ face, start, horizontal, segment, exitAtEnd, height }) {
   ];
 }
 
+function buildTallCCells(context) {
+  const { face, start, horizontal, segment, exitAtEnd, height } = context;
+
+  if (height < 3) {
+    return buildUCells(context);
+  }
+
+  const { start: rangeStart, end: rangeEnd } = segment;
+  // Full-height C: vertical bar on the far side, rails opening toward the exit edge.
+  const bar = exitAtEnd ? rangeStart : rangeEnd;
+  const opening = exitAtEnd ? rangeEnd : rangeStart;
+  const cells = [...buildAlongRange(face, start, horizontal, height - 1, opening, bar)];
+
+  for (let across = height - 2; across >= 1; across -= 1) {
+    cells.push(bandCell(face, start, horizontal, bar, across));
+  }
+
+  cells.push(...buildAlongRange(face, start, horizontal, 0, bar, opening));
+  return cells;
+}
+
+function buildCoilCells(context) {
+  const { face, start, horizontal, segment, exitAtEnd, height } = context;
+  const { start: rangeStart, end: rangeEnd } = segment;
+  const width = rangeEnd - rangeStart + 1;
+
+  if (height < 4 || width < 6) {
+    return buildSpiralCells(context);
+  }
+
+  // Squared coil: outer rail, down the exit side, inner rail back, then out to the head.
+  const exit = exitAtEnd ? rangeEnd : rangeStart;
+  const far = exitAtEnd ? rangeStart : rangeEnd;
+  const inner = exitAtEnd ? rangeStart + 1 : rangeEnd - 1;
+  const cells = [...buildAlongRange(face, start, horizontal, height - 1, far, exit)];
+
+  for (let across = height - 2; across >= 2; across -= 1) {
+    cells.push(bandCell(face, start, horizontal, exit, across));
+  }
+
+  cells.push(...buildAlongRange(face, start, horizontal, 2, exitAtEnd ? exit - 1 : exit + 1, inner));
+  cells.push(bandCell(face, start, horizontal, inner, 1));
+  cells.push(...buildAlongRange(face, start, horizontal, 1, exitAtEnd ? inner + 1 : inner - 1, exit));
+  cells.push(bandCell(face, start, horizontal, exit, 0));
+  return cells;
+}
+
+function buildZigzagCells(context) {
+  const { face, start, horizontal, segment, exitAtEnd } = context;
+  const { start: rangeStart, end: rangeEnd } = segment;
+
+  if (rangeEnd - rangeStart + 1 < 4) {
+    return buildLCells(context);
+  }
+
+  // Tight square-wave zipper across two rows, head always lands on the exit row.
+  const first = exitAtEnd ? rangeStart : rangeEnd;
+  const last = exitAtEnd ? rangeEnd : rangeStart;
+  const step = exitAtEnd ? 1 : -1;
+  const cells = [bandCell(face, start, horizontal, first, 1)];
+  let previousRow = 1;
+  let columnIndex = 0;
+
+  for (let along = first + step; ; along += step) {
+    columnIndex += 1;
+    const row = Math.floor(columnIndex / 2) % 2 === 0 ? 1 : 0;
+
+    if (row !== previousRow) {
+      cells.push(bandCell(face, start, horizontal, along - step, row));
+    }
+
+    cells.push(bandCell(face, start, horizontal, along, row));
+    previousRow = row;
+
+    if (along === last) {
+      break;
+    }
+  }
+
+  if (previousRow !== 0) {
+    cells.push(bandCell(face, start, horizontal, last, 0));
+  }
+
+  return cells;
+}
+
 function tryPlaceWrapBand(context) {
   const { face, start, horizontal, segment, exitAtEnd, gridSize, occupiedCells, arrows, colors, height } =
     context;
@@ -1431,12 +1599,11 @@ function tryPlaceWrapBand(context) {
   const cells = [...stubCells.slice().reverse(), ...sameFaceCells];
   const head = cells[cells.length - 1];
 
-  if (!isExitRayClear(head, direction, gridSize, occupiedCells) || hasDuplicateCells(cells)) {
+  if (hasDuplicateCells(cells)) {
     return false;
   }
 
-  pushArrow(arrows, colors, direction, cells, occupiedCells);
-  return true;
+  return commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize);
 }
 
 function packLine(face, fixed, horizontal, gridSize, profile, occupiedCells, arrows, colors) {
@@ -1505,7 +1672,6 @@ function tryPlaceLineL(face, fixed, horizontal, segment, exitAtEnd, gridSize, oc
   const ordered = exitAtEnd ? cells : [...cells].reverse();
   // Put tip as the new head so the L bends at the exit end.
   const path = [...ordered, tip];
-  const head = tip;
   const headDirection = horizontal
     ? tip.row < fixed
       ? "up"
@@ -1521,12 +1687,7 @@ function tryPlaceLineL(face, fixed, horizontal, segment, exitAtEnd, gridSize, oc
       ? direction
       : headDirection;
 
-  if (!isExitRayClear(head, useDirection, gridSize, occupiedCells)) {
-    return false;
-  }
-
-  pushArrow(arrows, colors, useDirection, path, occupiedCells);
-  return true;
+  return commitArrow(arrows, colors, useDirection, path, occupiedCells, gridSize);
 }
 
 function tryPlaceLineStair(face, fixed, horizontal, segment, exitAtEnd, gridSize, occupiedCells, arrows, colors) {
@@ -1560,14 +1721,10 @@ function tryPlaceLineStair(face, fixed, horizontal, segment, exitAtEnd, gridSize
     }
 
     const direction = horizontal ? (exitAtEnd ? "right" : "left") : exitAtEnd ? "down" : "up";
-    const head = cells[cells.length - 1];
 
-    if (!isExitRayClear(head, direction, gridSize, occupiedCells)) {
-      continue;
+    if (commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize)) {
+      return true;
     }
-
-    pushArrow(arrows, colors, direction, cells, occupiedCells);
-    return true;
   }
 
   return false;
@@ -1639,14 +1796,7 @@ function packLineRange(face, fixed, horizontal, segment, exitAtEnd, gridSize, oc
 
   const direction = horizontal ? (exitAtEnd ? "right" : "left") : exitAtEnd ? "down" : "up";
   const orderedCells = exitAtEnd ? cells : [...cells].reverse();
-  const head = orderedCells[orderedCells.length - 1];
-
-  if (!isExitRayClear(head, direction, gridSize, occupiedCells)) {
-    return false;
-  }
-
-  pushArrow(arrows, colors, direction, orderedCells, occupiedCells);
-  return true;
+  return commitArrow(arrows, colors, direction, orderedCells, occupiedCells, gridSize);
 }
 
 function listFreeRunsInBounds(face, fixed, horizontal, rangeStart, rangeEnd, occupiedCells) {
@@ -1700,10 +1850,6 @@ function fillEdgeLeftovers(face, gridSize, occupiedCells, arrows, colors) {
         continue;
       }
 
-      if (!isExitRayClear(cell, direction, gridSize, occupiedCells)) {
-        continue;
-      }
-
       const inward = OPPOSITE_DIRECTION[direction];
       const inwardCells = [];
       let cursor = cell;
@@ -1723,7 +1869,7 @@ function fillEdgeLeftovers(face, gridSize, occupiedCells, arrows, colors) {
         continue;
       }
 
-      pushArrow(arrows, colors, direction, [...inwardCells.slice().reverse(), cell], occupiedCells);
+      commitArrow(arrows, colors, direction, [...inwardCells.slice().reverse(), cell], occupiedCells, gridSize);
     }
   }
 }
@@ -1856,6 +2002,121 @@ function getDifficultyProfile(templateLevel, gridSize) {
   };
 }
 
+// Tracks blocking relationships while a board is being filled and keeps an explicit
+// topological solve order. Strict placements (clear exit ray) simply go to the front
+// of the order. Chained placements (exit ray blocked) are only accepted when every
+// blocker on their ray sits earlier in the order than every arrow whose ray crosses
+// their cells — so blocking edges can never form a cycle and every generated board is
+// solvable by construction (solveLevelFast still verifies it before accepting).
+function createChainTracker(gridSize) {
+  const tracker = {
+    order: [],
+    positions: new Map(),
+    occupiedBy: new Map(),
+    rayCover: new Map(),
+    nextSeq: 0,
+    pendingInsertIndex: null
+  };
+
+  tracker.onPlaced = (direction, cells) => {
+    const seq = tracker.nextSeq;
+    tracker.nextSeq += 1;
+
+    for (const cell of cells) {
+      tracker.occupiedBy.set(getCellKey(cell), seq);
+    }
+
+    let cursor = cells[cells.length - 1];
+
+    while (true) {
+      const next = stepSameFace(cursor, direction, gridSize);
+
+      if (!next) {
+        break;
+      }
+
+      const key = getCellKey(next);
+      let bucket = tracker.rayCover.get(key);
+
+      if (!bucket) {
+        bucket = new Set();
+        tracker.rayCover.set(key, bucket);
+      }
+
+      bucket.add(seq);
+      cursor = next;
+    }
+
+    const insertIndex = tracker.pendingInsertIndex ?? 0;
+    tracker.pendingInsertIndex = null;
+    tracker.order.splice(insertIndex, 0, seq);
+
+    for (let index = insertIndex; index < tracker.order.length; index += 1) {
+      tracker.positions.set(tracker.order[index], index);
+    }
+  };
+
+  tracker.tryChain = (direction, cells) => {
+    let maxBlockerPosition = -1;
+    let cursor = cells[cells.length - 1];
+
+    while (true) {
+      const next = stepSameFace(cursor, direction, gridSize);
+
+      if (!next) {
+        break;
+      }
+
+      const owner = tracker.occupiedBy.get(getCellKey(next));
+
+      if (owner !== undefined) {
+        maxBlockerPosition = Math.max(maxBlockerPosition, tracker.positions.get(owner));
+      }
+
+      cursor = next;
+    }
+
+    let minCrosserPosition = Infinity;
+
+    for (const cell of cells) {
+      const bucket = tracker.rayCover.get(getCellKey(cell));
+
+      if (!bucket) {
+        continue;
+      }
+
+      for (const seq of bucket) {
+        minCrosserPosition = Math.min(minCrosserPosition, tracker.positions.get(seq));
+      }
+    }
+
+    if (maxBlockerPosition >= minCrosserPosition) {
+      return false;
+    }
+
+    tracker.pendingInsertIndex = maxBlockerPosition + 1;
+    return true;
+  };
+
+  return tracker;
+}
+
+// Places an arrow when it provably keeps the board solvable: either its exit ray is
+// clear right now, or the chain tracker accepts it as a one-way blocking chain.
+function commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize) {
+  if (isExitRayClear(cells[cells.length - 1], direction, gridSize, occupiedCells)) {
+    pushArrow(arrows, colors, direction, cells, occupiedCells);
+    return true;
+  }
+
+  if (occupiedCells.tryChain?.(direction, cells)) {
+    pushArrow(arrows, colors, direction, cells, occupiedCells);
+    return true;
+  }
+
+  return false;
+}
+
 function pushArrow(arrows, colors, direction, cells, occupiedCells) {
   arrows.push({
     id: `random-arrow-${arrows.length + 1}`,
@@ -1867,6 +2128,8 @@ function pushArrow(arrows, colors, direction, cells, occupiedCells) {
   for (const cell of cells) {
     occupiedCells.add(getCellKey(cell));
   }
+
+  occupiedCells.onPlaced?.(direction, cells);
 }
 
 function isExitRayClear(headCell, direction, gridSize, occupiedCells) {

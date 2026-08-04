@@ -32,13 +32,47 @@ export function createGameScene(canvas) {
   scene.add(ambient, key, rim);
   scene.add(createCube());
 
+  // Bounding sphere of the cube; camera must be far enough to fit it in both axes.
+  const cubeBoundingRadius = (CUBE_SIZE * Math.sqrt(3)) / 2;
+  const FIT_PADDING = 1.15;
+
+  function getFitDistance(aspect) {
+    const halfVerticalFov = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const halfHorizontalTan = Math.tan(halfVerticalFov) * Math.max(aspect, 0.01);
+
+    return (
+      Math.max(cubeBoundingRadius / Math.tan(halfVerticalFov), cubeBoundingRadius / halfHorizontalTan) * FIT_PADDING
+    );
+  }
+
+  function frameCameraToViewport() {
+    const fitDistance = getFitDistance(camera.aspect);
+    controls.maxDistance = Math.max(9, fitDistance * 1.2);
+
+    const currentDistance = camera.position.distanceTo(controls.target);
+
+    if (currentDistance < fitDistance) {
+      const direction = camera.position.clone().sub(controls.target).normalize();
+      camera.position.copy(controls.target).addScaledVector(direction, fitDistance);
+    }
+  }
+
   function resize() {
     const { clientWidth, clientHeight } = canvas;
-    const needsResize = canvas.width !== clientWidth || canvas.height !== clientHeight;
+
+    if (clientWidth === 0 || clientHeight === 0) {
+      return;
+    }
+
+    const pixelRatio = renderer.getPixelRatio();
+    const targetWidth = Math.floor(clientWidth * pixelRatio);
+    const targetHeight = Math.floor(clientHeight * pixelRatio);
+    const needsResize = canvas.width !== targetWidth || canvas.height !== targetHeight;
 
     if (needsResize) {
       renderer.setSize(clientWidth, clientHeight, false);
       camera.aspect = clientWidth / clientHeight;
+      frameCameraToViewport();
       camera.updateProjectionMatrix();
     }
   }

@@ -18,7 +18,10 @@ const randomButton = document.querySelector("#random");
 const toggleGridButton = document.querySelector("#toggle-grid");
 const levelSelect = document.querySelector("#level-select");
 const gridSizeInput = document.querySelector("#grid-size-input");
+const hud = document.querySelector(".hud");
+const menuToggle = document.querySelector("#menu-toggle");
 const MAX_CLICK_DRAG = 6;
+const MAX_TOUCH_DRAG = 14;
 const MIN_RANDOM_GRID_SIZE = 15;
 const MAX_RANDOM_GRID_SIZE = 30;
 const DEFAULT_STEP_DURATION = 0.18;
@@ -49,8 +52,11 @@ resetButton.addEventListener("click", resetGame);
 randomButton.addEventListener("click", handleRandomLevel);
 toggleGridButton.addEventListener("click", handleToggleGrid);
 levelSelect.addEventListener("change", handleLevelChange);
+menuToggle.addEventListener("click", handleMenuToggle);
 canvas.addEventListener("pointerdown", handlePointerDown);
 canvas.addEventListener("pointerup", handlePointerUp);
+canvas.addEventListener("pointercancel", handlePointerCancel);
+canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
 resetGame();
 animate();
@@ -66,7 +72,20 @@ function resetGame() {
   rebuildCellOwnerIndex();
   updateRendererBudget();
   updateHud();
+  closeMenu();
   setMessage(`Level: ${level.name}. Click a clear arrow once. Freed arrows leave the cube; blocked arrows return.`);
+}
+
+function handleMenuToggle() {
+  const isOpen = hud.classList.toggle("menu-open");
+  menuToggle.setAttribute("aria-expanded", isOpen.toString());
+  menuToggle.textContent = isOpen ? "Close" : "Menu";
+}
+
+function closeMenu() {
+  hud.classList.remove("menu-open");
+  menuToggle.setAttribute("aria-expanded", "false");
+  menuToggle.textContent = "Menu";
 }
 
 function populateLevelSelect() {
@@ -107,6 +126,7 @@ function handleToggleGrid() {
   showGrid = !showGrid;
   redrawGrid();
   updateGridButton();
+  closeMenu();
 }
 
 function redrawGrid() {
@@ -132,9 +152,15 @@ function getSelectedRandomGridSize() {
 }
 
 function handlePointerDown(event) {
+  if (!event.isPrimary) {
+    pointerStart = null;
+    return;
+  }
+
   pointerStart = {
     x: event.clientX,
-    y: event.clientY
+    y: event.clientY,
+    maxDrag: event.pointerType === "touch" ? MAX_TOUCH_DRAG : MAX_CLICK_DRAG
   };
 }
 
@@ -144,9 +170,10 @@ function handlePointerUp(event) {
   }
 
   const dragDistance = Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y);
+  const maxDrag = pointerStart.maxDrag;
   pointerStart = null;
 
-  if (dragDistance > MAX_CLICK_DRAG) {
+  if (dragDistance > maxDrag) {
     return;
   }
 
@@ -191,6 +218,10 @@ function handlePointerUp(event) {
         ? `Arrow freed in ${result.steps} cell${result.steps === 1 ? "" : "s"}.`
         : `Arrow returned after ${result.steps} cell${result.steps === 1 ? "" : "s"}; path is blocked.`
   );
+}
+
+function handlePointerCancel() {
+  pointerStart = null;
 }
 
 function pickArrowId(event) {

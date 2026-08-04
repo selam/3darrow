@@ -11,11 +11,17 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  height: 100%;
+}
+
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
   overflow: hidden;
+  overscroll-behavior: none;
 }
 
 button {
@@ -28,6 +34,10 @@ button {
   background: #9be7ff;
   box-shadow: 0 10px 28px rgb(35 190 255 / 25%);
   cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 button:hover,
@@ -47,10 +57,15 @@ input {
   cursor: pointer;
 }
 
+select option {
+  color: #071827;
+}
+
 #app {
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   background:
     radial-gradient(circle at 50% 42%, rgb(83 225 255 / 42%), transparent 28rem),
     linear-gradient(145deg, #043e95 0%, #08aeea 48%, #071827 100%);
@@ -67,12 +82,13 @@ input {
 .hud {
   position: absolute;
   z-index: 10;
-  top: 1rem;
+  top: max(1rem, env(safe-area-inset-top));
   left: 50%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
-  width: min( calc(100% - 2rem), 1040px );
+  width: min(calc(100% - 2rem), 1040px);
   padding: 1rem;
   border: 1px solid rgb(255 255 255 / 18%);
   border-radius: 1.5rem;
@@ -80,6 +96,16 @@ input {
   box-shadow: 0 20px 60px rgb(0 0 0 / 24%);
   backdrop-filter: blur(16px);
   transform: translateX(-50%);
+}
+
+.hud-main,
+.hud-controls,
+.hud-buttons {
+  display: contents;
+}
+
+.menu-toggle {
+  display: none;
 }
 
 .hud h1,
@@ -90,6 +116,7 @@ input {
 .hud h1 {
   font-size: clamp(1.2rem, 3vw, 1.8rem);
   line-height: 1.1;
+  white-space: nowrap;
 }
 
 .eyebrow {
@@ -142,11 +169,11 @@ input {
   position: absolute;
   z-index: 10;
   right: 1rem;
-  bottom: 1rem;
+  bottom: max(1rem, env(safe-area-inset-bottom));
   left: 1rem;
   margin: 0 auto;
   width: fit-content;
-  max-width: min( calc(100% - 2rem), 640px );
+  max-width: min(calc(100% - 2rem), 640px);
   padding: 0.85rem 1.1rem;
   border-radius: 999px;
   color: #e9faff;
@@ -156,23 +183,95 @@ input {
   backdrop-filter: blur(14px);
 }
 
-@media (max-width: 680px) {
+@media (max-width: 760px), (max-height: 540px) {
   .hud {
+    top: max(0.5rem, env(safe-area-inset-top));
     align-items: stretch;
     flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0.6rem;
+    width: min(calc(100% - 1rem), 1040px);
+    max-height: calc(100dvh - 1rem);
+    padding: 0.6rem 0.7rem;
+    border-radius: 1.1rem;
+    overflow-y: auto;
+  }
+
+  .hud-main {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+  }
+
+  .hud-title {
+    min-width: 0;
+  }
+
+  .hud-title h1 {
+    font-size: 1rem;
+    white-space: normal;
+  }
+
+  .eyebrow {
+    font-size: 0.58rem;
   }
 
   .stats {
-    justify-content: stretch;
+    flex: 1;
+    gap: 0.4rem;
   }
 
   .stats span {
     flex: 1;
     min-width: 0;
+    padding: 0.4rem 0.4rem;
+    border-radius: 0.7rem;
+    font-size: 0.78rem;
+  }
+
+  .menu-toggle {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.85rem;
+  }
+
+  .hud-controls {
+    display: none;
+  }
+
+  .hud.menu-open .hud-controls {
+    display: grid;
+    gap: 0.6rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .level-picker select,
   .level-picker input {
     width: 100%;
+    min-width: 0;
+    padding: 0.6rem 1.6rem 0.6rem 0.75rem;
+    font-size: 0.9rem;
+  }
+
+  .hud-buttons {
+    display: flex;
+    gap: 0.5rem;
+    grid-column: 1 / -1;
+  }
+
+  .hud-buttons button {
+    flex: 1;
+    padding: 0.65rem 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .message {
+    right: 0.5rem;
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    left: 0.5rem;
+    padding: 0.55rem 0.9rem;
+    font-size: 0.82rem;
   }
 }
