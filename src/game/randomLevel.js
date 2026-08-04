@@ -13,72 +13,107 @@ const OPPOSITE_DIRECTION = {
 const DIFFICULTY_PROFILES = {
   "easy-paths": {
     minSegment: 3,
-    maxSegmentsPerBand: 3,
-    tallBandChance: 0.4,
-    deepBandChance: 0.12,
-    leftoverBendChance: 0.4,
+    maxSegmentsPerBand: 2,
+    tallBandChance: 0.72,
+    deepBandChance: 0.24,
+    leftoverBendChance: 0.82,
     shapeWeights: {
-      L: 0.16,
-      U: 0.1,
-      C: 0.06,
-      hairpin: 0.1,
-      S: 0.06,
-      Z: 0.16,
-      meander: 0.16,
-      spiral: 0.06,
+      L: 0.08,
+      U: 0.12,
+      C: 0.08,
+      hairpin: 0.12,
+      S: 0.1,
+      Z: 0.22,
+      meander: 0.26,
+      spiral: 0.1,
       P: 0.04,
-      G: 0.03,
-      wrap: 0.07
+      G: 0.04,
+      wrap: 0.12
     }
   },
   "medium-wraps": {
     minSegment: 3,
-    maxSegmentsPerBand: 4,
-    tallBandChance: 0.65,
-    deepBandChance: 0.22,
-    leftoverBendChance: 0.5,
+    maxSegmentsPerBand: 3,
+    tallBandChance: 0.86,
+    deepBandChance: 0.36,
+    leftoverBendChance: 0.9,
     shapeWeights: {
-      L: 0.08,
-      U: 0.06,
-      C: 0.05,
+      L: 0.04,
+      U: 0.08,
+      C: 0.08,
       hairpin: 0.1,
-      S: 0.08,
-      Z: 0.18,
-      meander: 0.22,
-      spiral: 0.1,
-      P: 0.05,
-      G: 0.04,
-      wrap: 0.04
+      S: 0.12,
+      Z: 0.24,
+      meander: 0.36,
+      spiral: 0.18,
+      P: 0.08,
+      G: 0.08,
+      wrap: 0.12
     }
   },
   "hard-six-face": {
     minSegment: 4,
-    maxSegmentsPerBand: 5,
-    tallBandChance: 0.85,
-    deepBandChance: 0.35,
-    leftoverBendChance: 0.55,
+    maxSegmentsPerBand: 3,
+    tallBandChance: 0.94,
+    deepBandChance: 0.55,
+    leftoverBendChance: 0.96,
     shapeWeights: {
-      L: 0.1,
-      U: 0.03,
-      C: 0.2,
+      L: 0.03,
+      U: 0.06,
+      C: 0.22,
       hairpin: 0.1,
-      S: 0.1,
-      Z: 0.2,
-      meander: 0.26,
-      spiral: 0.1,
-      P: 0.05,
-      G: 0.1,
-      wrap: 0.3
+      S: 0.16,
+      Z: 0.28,
+      meander: 0.42,
+      spiral: 0.24,
+      P: 0.12,
+      G: 0.16,
+      wrap: 0.42
     }
   }
 };
 
 const ARROW_COLORS = ["black", "red", "blue", "orange"];
 const DEFAULT_PROFILE = DIFFICULTY_PROFILES["medium-wraps"];
+const LARGE_GRID_MIN_SIZE = 15;
+const LARGE_GRID_PROFILES = {
+  "easy-paths": {
+    coverage: 0.82,
+    shortWeight: 0.07,
+    mediumWeight: 0.53,
+    longWeight: 0.4,
+    wrapChance: 0.06,
+    minInitialFreeRatio: 0.16,
+    maxInitialFreeRatio: 0.6
+  },
+  "medium-wraps": {
+    coverage: 0.9,
+    shortWeight: 0.06,
+    mediumWeight: 0.5,
+    longWeight: 0.44,
+    wrapChance: 0.11,
+    minInitialFreeRatio: 0.14,
+    maxInitialFreeRatio: 0.56
+  },
+  "hard-six-face": {
+    coverage: 0.98,
+    shortWeight: 0.05,
+    mediumWeight: 0.47,
+    longWeight: 0.48,
+    wrapChance: 0.18,
+    minInitialFreeRatio: 0.1,
+    maxInitialFreeRatio: 0.52
+  }
+};
+const DEFAULT_LARGE_GRID_PROFILE = LARGE_GRID_PROFILES["medium-wraps"];
 
 let randomLevelCount = 0;
 
 export function generateRandomLevel(templateLevel, gridSize = templateLevel.gridSize) {
+  if (gridSize >= LARGE_GRID_MIN_SIZE) {
+    return generateLargeRandomLevel(templateLevel, gridSize);
+  }
+
   const profile = getDifficultyProfile(templateLevel, gridSize);
   const levelAttempts = gridSize >= 40 ? 2 : 4;
 
@@ -87,7 +122,7 @@ export function generateRandomLevel(templateLevel, gridSize = templateLevel.grid
       const level = createCandidateLevel(templateLevel, gridSize, profile);
       validateLevel(level);
 
-      if (gridSize > 6 || isSolvable(level)) {
+      if (isSolvable(level)) {
         return level;
       }
     } catch {
@@ -96,6 +131,600 @@ export function generateRandomLevel(templateLevel, gridSize = templateLevel.grid
   }
 
   throw new Error(`Could not generate a solvable ${gridSize}x${gridSize} random level from "${templateLevel.name}".`);
+}
+
+function generateLargeRandomLevel(templateLevel, gridSize) {
+  const profile = getLargeGridProfile(templateLevel, gridSize);
+  let best = null;
+
+  for (let attempt = 0; attempt < profile.candidateAttempts; attempt += 1) {
+    try {
+      const level = createLargeCandidateLevel(templateLevel, gridSize, profile);
+      validateLevel(level);
+      const quality = analyzeRandomLevel(level);
+
+      if (!best || quality.score > best.quality.score) {
+        best = { level, quality };
+      }
+
+      if (isAcceptableLargeLevel(quality, profile)) {
+        return level;
+      }
+    } catch {
+      // Try another mask/placement pass.
+    }
+  }
+
+  if (best?.quality.solved) {
+    return best.level;
+  }
+
+  throw new Error(`Could not generate a solvable ${gridSize}x${gridSize} random level from "${templateLevel.name}".`);
+}
+
+function createLargeCandidateLevel(templateLevel, gridSize, profile) {
+  const occupiedCells = new Set();
+  const arrows = [];
+  const templateColors = templateLevel.arrows.map((arrow) => arrow.color).filter(Boolean);
+  const colors = templateColors.length > 0 ? templateColors : ARROW_COLORS;
+  const masks = Object.fromEntries(FACES.map((face) => [face, buildFaceMask(face, gridSize, profile)]));
+
+  placeLargeBucket("long", masks, gridSize, profile, occupiedCells, arrows, colors);
+  packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors);
+  packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors);
+  placeLargeBucket("medium", masks, gridSize, profile, occupiedCells, arrows, colors);
+  placeLargeBucket("short", masks, gridSize, profile, occupiedCells, arrows, colors);
+
+  fillLargeMaskGaps(masks, gridSize, profile, occupiedCells, arrows, colors);
+
+  if (arrows.length < profile.minArrows) {
+    throw new Error("Could not place enough large-grid random arrows.");
+  }
+
+  randomLevelCount += 1;
+
+  return {
+    id: `random-${templateLevel.id}-${randomLevelCount}`,
+    name: `Random ${gridSize}x${gridSize} ${templateLevel.name}`,
+    gridSize,
+    arrows
+  };
+}
+
+function getLargeGridProfile(templateLevel, gridSize) {
+  const base = LARGE_GRID_PROFILES[templateLevel.id] ?? DEFAULT_LARGE_GRID_PROFILE;
+  const targetCells = Math.floor(FACES.length * gridSize * gridSize * base.coverage);
+  const longMin = Math.max(8, Math.floor(gridSize * 0.55));
+
+  return {
+    ...base,
+    targetCells,
+    candidateAttempts: 3,
+    minOccupiedCells: Math.floor(targetCells * 0.58),
+    maxPlacementAttempts: Math.floor(targetCells * 1.1),
+    minArrows: Math.floor(gridSize * 5.2),
+    minLongArrows: Math.max(8, Math.floor(gridSize * 0.8)),
+    minShortArrows: Math.max(10, Math.floor(gridSize * 0.7)),
+    lengths: {
+      short: { min: 2, max: 4 },
+      medium: { min: 5, max: Math.max(8, Math.floor(gridSize * 0.55)) },
+      long: { min: longMin, max: Math.max(longMin + 4, gridSize * 2) }
+    }
+  };
+}
+
+function buildFaceMask(face, gridSize, profile) {
+  const target = Math.floor(gridSize * gridSize * randomBetween(profile.coverage * 0.86, profile.coverage * 1.1));
+  const mask = new Set();
+  const frontier = [];
+  const center = (gridSize - 1) / 2;
+  const seed = {
+    face,
+    row: clamp(Math.floor(center + randomBetween(-gridSize * 0.18, gridSize * 0.18)), 1, gridSize - 2),
+    col: clamp(Math.floor(center + randomBetween(-gridSize * 0.18, gridSize * 0.18)), 1, gridSize - 2)
+  };
+
+  addMaskCell(seed, mask, frontier, gridSize);
+
+  while (mask.size < target && frontier.length > 0) {
+    const index = weightedFrontierIndex(frontier, center);
+    const cell = frontier.splice(index, 1)[0];
+    addMaskCell(cell, mask, frontier, gridSize);
+
+    if (Math.random() < 0.28) {
+      for (const neighbor of shuffle(getSameFaceNeighbors(cell, gridSize))) {
+        if (!mask.has(getCellKey(neighbor))) {
+          addMaskCell(neighbor, mask, frontier, gridSize);
+          break;
+        }
+      }
+    }
+  }
+
+  addMaskExitTendrils(face, gridSize, mask, frontier);
+  return mask;
+}
+
+function addMaskCell(cell, mask, frontier, gridSize) {
+  const key = getCellKey(cell);
+
+  if (mask.has(key)) {
+    return;
+  }
+
+  mask.add(key);
+
+  for (const neighbor of getSameFaceNeighbors(cell, gridSize)) {
+    const neighborKey = getCellKey(neighbor);
+
+    if (!mask.has(neighborKey) && !frontier.some((candidate) => cellsMatch(candidate, neighbor))) {
+      frontier.push(neighbor);
+    }
+  }
+}
+
+function weightedFrontierIndex(frontier, center) {
+  let bestIndex = randomInt(frontier.length);
+  let bestScore = -Infinity;
+
+  for (let sample = 0; sample < 4; sample += 1) {
+    const index = randomInt(frontier.length);
+    const cell = frontier[index];
+    const distance = Math.abs(cell.row - center) + Math.abs(cell.col - center);
+    const edgeBias = isEdgeCell(cell, Math.floor(center * 2) + 1) ? 3 : 0;
+    const score = randomBetween(0, 1) + distance * 0.025 + edgeBias;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = index;
+    }
+  }
+
+  return bestIndex;
+}
+
+function addMaskExitTendrils(face, gridSize, mask, frontier) {
+  const anchors = shuffle([
+    { row: 0, col: randomInt(gridSize) },
+    { row: gridSize - 1, col: randomInt(gridSize) },
+    { row: randomInt(gridSize), col: 0 },
+    { row: randomInt(gridSize), col: gridSize - 1 }
+  ]).slice(0, 3);
+
+  for (const anchor of anchors) {
+    let cursor = { face, ...anchor };
+    const target = {
+      face,
+      row: clamp(Math.floor(gridSize / 2 + randomBetween(-gridSize * 0.25, gridSize * 0.25)), 0, gridSize - 1),
+      col: clamp(Math.floor(gridSize / 2 + randomBetween(-gridSize * 0.25, gridSize * 0.25)), 0, gridSize - 1)
+    };
+
+    for (let step = 0; step < gridSize; step += 1) {
+      addMaskCell(cursor, mask, frontier, gridSize);
+
+      if (cellsMatch(cursor, target)) {
+        break;
+      }
+
+      cursor = {
+        face,
+        row: cursor.row + Math.sign(target.row - cursor.row),
+        col: cursor.col + Math.sign(target.col - cursor.col)
+      };
+    }
+  }
+}
+
+function placeLargeBucket(bucket, masks, gridSize, profile, occupiedCells, arrows, colors) {
+  const budget = Math.floor(profile.targetCells * profile[`${bucket}Weight`]);
+  let placedCells = 0;
+  let attempts = 0;
+
+  while (placedCells < budget && attempts < profile.maxPlacementAttempts) {
+    attempts += 1;
+    const placed = tryPlaceLargeArrow(bucket, masks, gridSize, profile, occupiedCells, arrows, colors);
+
+    if (placed > 0) {
+      placedCells += placed;
+    }
+  }
+}
+
+function fillLargeMaskGaps(masks, gridSize, profile, occupiedCells, arrows, colors) {
+  const buckets = ["medium", "long", "medium", "short"];
+  let attempts = 0;
+  const randomFillAttempts = Math.floor(profile.maxPlacementAttempts * 0.35);
+
+  while (occupiedCells.size < profile.minOccupiedCells && attempts < randomFillAttempts) {
+    const bucket = buckets[attempts % buckets.length];
+    tryPlaceLargeArrow(bucket, masks, gridSize, profile, occupiedCells, arrows, colors);
+    attempts += 1;
+  }
+
+  packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors);
+  packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors);
+}
+
+function packDenseShapePatches(masks, gridSize, profile, occupiedCells, arrows, colors) {
+  const shapeNames = ["meander", "spiral", "G", "P", "S", "Z", "C", "U"];
+  const attempts = Math.floor(gridSize * FACES.length * 5);
+
+  for (let attempt = 0; attempt < attempts && occupiedCells.size < profile.minOccupiedCells; attempt += 1) {
+    const face = FACES[randomInt(FACES.length)];
+    const horizontal = Math.random() < 0.5;
+    const height = randomIntInclusive(2, Math.min(4, gridSize));
+    const width = randomIntInclusive(5, Math.min(14, gridSize));
+    const start = randomInt(gridSize - height + 1);
+    const segmentStart = randomInt(gridSize - width + 1);
+    const segment = { start: segmentStart, end: segmentStart + width - 1 };
+
+    if (!canBuildMaskBandSegment(face, start, height, horizontal, segment, masks[face], occupiedCells)) {
+      continue;
+    }
+
+    for (const shape of shuffle(shapeNames)) {
+      if (
+        tryPlaceShape({
+          shape,
+          face,
+          start,
+          height,
+          horizontal,
+          segment,
+          exitAtEnd: Math.random() < 0.5,
+          gridSize,
+          occupiedCells,
+          arrows,
+          colors
+        })
+      ) {
+        break;
+      }
+    }
+  }
+}
+
+function canBuildMaskBandSegment(face, start, height, horizontal, segment, mask, occupiedCells) {
+  for (let across = 0; across < height; across += 1) {
+    for (let along = segment.start; along <= segment.end; along += 1) {
+      const cell = bandCell(face, start, horizontal, along, across);
+      const key = getCellKey(cell);
+
+      if (!mask.has(key) || occupiedCells.has(key)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+function packDenseMaskRuns(masks, gridSize, profile, occupiedCells, arrows, colors) {
+  for (const face of shuffle(FACES)) {
+    for (const horizontal of shuffle([true, false])) {
+      for (const fixed of shuffle([...Array(gridSize).keys()])) {
+        const runs = listMaskFreeRuns(face, fixed, horizontal, masks[face], gridSize, occupiedCells);
+
+        for (const run of shuffle(runs)) {
+          if (occupiedCells.size >= profile.minOccupiedCells) {
+            return;
+          }
+
+          packDenseRun(face, fixed, horizontal, run, gridSize, profile, occupiedCells, arrows, colors);
+        }
+      }
+    }
+  }
+}
+
+function listMaskFreeRuns(face, fixed, horizontal, mask, gridSize, occupiedCells) {
+  const runs = [];
+  let start = null;
+
+  for (let index = 0; index < gridSize; index += 1) {
+    const cell = horizontal ? { face, row: fixed, col: index } : { face, row: index, col: fixed };
+    const free = mask.has(getCellKey(cell)) && !occupiedCells.has(getCellKey(cell));
+
+    if (free && start === null) {
+      start = index;
+    } else if (!free && start !== null) {
+      runs.push({ start, end: index - 1 });
+      start = null;
+    }
+  }
+
+  if (start !== null) {
+    runs.push({ start, end: gridSize - 1 });
+  }
+
+  return runs;
+}
+
+function packDenseRun(face, fixed, horizontal, run, gridSize, profile, occupiedCells, arrows, colors) {
+  let cursor = run.start;
+
+  while (cursor <= run.end) {
+    const remaining = run.end - cursor + 1;
+    const length = Math.min(remaining, randomIntInclusive(2, Math.max(3, Math.min(10, profile.lengths.medium.max))));
+
+    if (length < 2) {
+      return;
+    }
+
+    const segment = { start: cursor, end: cursor + length - 1 };
+
+    if (
+      packLineRange(face, fixed, horizontal, segment, true, gridSize, occupiedCells, arrows, colors) ||
+      packLineRange(face, fixed, horizontal, segment, false, gridSize, occupiedCells, arrows, colors)
+    ) {
+      cursor += length;
+      continue;
+    }
+
+    cursor += 1;
+  }
+}
+
+function tryPlaceLargeArrow(bucket, masks, gridSize, profile, occupiedCells, arrows, colors) {
+  const range = profile.lengths[bucket];
+  const desiredLength = randomIntInclusive(range.min, range.max);
+  const faces = shuffle(FACES);
+
+  for (const face of faces) {
+    for (let attempt = 0; attempt < 16; attempt += 1) {
+      const head = randomFreeMaskCell(face, masks[face], gridSize, occupiedCells);
+
+      if (!head) {
+        continue;
+      }
+
+      const directions = chooseExitDirectionsForHead(head, bucket, gridSize, occupiedCells);
+
+      for (const direction of directions) {
+        const pathFromHead = buildLargePathFromHead(
+          head,
+          direction,
+          desiredLength,
+          bucket,
+          masks,
+          gridSize,
+          occupiedCells
+        );
+
+        if (pathFromHead.length < range.min) {
+          continue;
+        }
+
+        let cells = pathFromHead.slice().reverse();
+
+        if (Math.random() < profile.wrapChance) {
+          cells = maybeAddWrapTail(cells, masks, gridSize, occupiedCells);
+        }
+
+        if (hasDuplicateCells(cells) || cells.some((cell) => occupiedCells.has(getCellKey(cell)))) {
+          continue;
+        }
+
+        pushArrow(arrows, colors, direction, cells, occupiedCells);
+        return cells.length;
+      }
+    }
+  }
+
+  return 0;
+}
+
+function randomFreeMaskCell(face, mask, gridSize, occupiedCells) {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const cell = { face, row: randomInt(gridSize), col: randomInt(gridSize) };
+
+    if (mask.has(getCellKey(cell)) && !occupiedCells.has(getCellKey(cell))) {
+      return cell;
+    }
+  }
+
+  const freeCells = [];
+
+  for (const key of mask) {
+    if (!occupiedCells.has(key)) {
+      freeCells.push(cellFromKey(key));
+    }
+  }
+
+  return freeCells.length > 0 ? freeCells[randomInt(freeCells.length)] : null;
+}
+
+function chooseExitDirectionsForHead(head, bucket, gridSize, occupiedCells) {
+  const minExitRun = bucket === "long" ? Math.max(2, Math.floor(gridSize / 5)) : bucket === "medium" ? 1 : 0;
+  return shuffle(DIRECTIONS).filter(
+    (direction) => distanceToEdge(head, direction, gridSize) >= minExitRun && isExitRayClear(head, direction, gridSize, occupiedCells)
+  );
+}
+
+function buildLargePathFromHead(head, exitDirection, desiredLength, bucket, masks, gridSize, occupiedCells) {
+  const cells = [head];
+  const localOccupied = new Set([getCellKey(head)]);
+  let cursor = head;
+  let growDirection = OPPOSITE_DIRECTION[exitDirection];
+
+  while (cells.length < desiredLength) {
+    const candidates = getGrowthDirections(growDirection, exitDirection, bucket)
+      .map((direction) => ({ direction, cell: stepSameFace(cursor, direction, gridSize) }))
+      .filter(({ cell }) => {
+        if (!cell) {
+          return false;
+        }
+
+        const key = getCellKey(cell);
+        return masks[cell.face].has(key) && !occupiedCells.has(key) && !localOccupied.has(key);
+      });
+
+    if (candidates.length === 0) {
+      break;
+    }
+
+    const choice = candidates[0];
+    cursor = choice.cell;
+    growDirection = choice.direction;
+    localOccupied.add(getCellKey(cursor));
+    cells.push(cursor);
+  }
+
+  return cells;
+}
+
+function getGrowthDirections(currentDirection, exitDirection, bucket) {
+  const turnChance = bucket === "long" ? 0.62 : bucket === "medium" ? 0.42 : 0.18;
+  const candidates = [currentDirection, ...shuffle(DIRECTIONS.filter((direction) => direction !== exitDirection))];
+
+  if (Math.random() < turnChance) {
+    return shuffle(candidates);
+  }
+
+  return candidates;
+}
+
+function maybeAddWrapTail(cells, masks, gridSize, occupiedCells) {
+  const tail = cells[0];
+
+  for (const direction of shuffle(DIRECTIONS)) {
+    const wrapped = wrapToAdjacentFace(tail, direction, gridSize);
+
+    if (!wrapped) {
+      continue;
+    }
+
+    const key = getCellKey(wrapped);
+
+    if (masks[wrapped.face].has(key) && !occupiedCells.has(key)) {
+      return [wrapped, ...cells];
+    }
+  }
+
+  return cells;
+}
+
+function isAcceptableLargeLevel(quality, profile) {
+  return (
+    quality.solved &&
+    quality.arrows >= profile.minArrows &&
+    quality.shortArrows >= profile.minShortArrows &&
+    quality.longArrows >= profile.minLongArrows &&
+    quality.occupiedCells >= profile.minOccupiedCells &&
+    quality.initialFreeRatio >= profile.minInitialFreeRatio &&
+    quality.initialFreeRatio <= profile.maxInitialFreeRatio
+  );
+}
+
+export function analyzeRandomLevel(level) {
+  const lengths = level.arrows.map((arrow) => arrow.cells.length);
+  const solution = solveLevelFast(level);
+  const arrows = level.arrows.length;
+  const shortArrows = lengths.filter((length) => length <= 4).length;
+  const longThreshold = Math.max(8, Math.floor(level.gridSize * 0.55));
+  const longArrows = lengths.filter((length) => length >= longThreshold).length;
+  const wrapArrows = level.arrows.filter((arrow) => new Set(arrow.cells.map((cell) => cell.face)).size > 1).length;
+  const occupiedCells = lengths.reduce((sum, length) => sum + length, 0);
+  const occupiedRatio = occupiedCells / (FACES.length * level.gridSize * level.gridSize);
+  const initialFreeRatio = arrows > 0 ? solution.initialFree / arrows : 0;
+  const avgLength = arrows > 0 ? occupiedCells / arrows : 0;
+  const score =
+    (solution.solved ? 1000 : 0) +
+    Math.min(250, solution.moves) +
+    Math.min(360, occupiedRatio * 520) +
+    Math.min(160, longArrows * 5) +
+    Math.min(120, shortArrows * 2) +
+    Math.min(80, wrapArrows * 8) -
+    Math.abs(initialFreeRatio - 0.34) * 220;
+
+  return {
+    arrows,
+    minLength: Math.min(...lengths),
+    maxLength: Math.max(...lengths),
+    avgLength,
+    shortArrows,
+    longArrows,
+    wrapArrows,
+    occupiedCells,
+    occupiedRatio,
+    initialFree: solution.initialFree,
+    initialFreeRatio,
+    solved: solution.solved,
+    moves: solution.moves,
+    score
+  };
+}
+
+function solveLevelFast(level) {
+  const active = new Map(level.arrows.map((arrow) => [arrow.id, arrow]));
+  const occupied = buildArrowOccupancy(active.values());
+  let initialFree = 0;
+  let moves = 0;
+
+  for (const arrow of active.values()) {
+    if (isArrowFreeFast(arrow, occupied, level.gridSize)) {
+      initialFree += 1;
+    }
+  }
+
+  let progressed = true;
+
+  while (active.size > 0 && progressed) {
+    progressed = false;
+
+    for (const arrow of active.values()) {
+      if (!isArrowFreeFast(arrow, occupied, level.gridSize)) {
+        continue;
+      }
+
+      for (const cell of arrow.cells) {
+        occupied.delete(getCellKey(cell));
+      }
+
+      active.delete(arrow.id);
+      moves += 1;
+      progressed = true;
+      break;
+    }
+  }
+
+  return {
+    solved: active.size === 0,
+    moves,
+    initialFree
+  };
+}
+
+function buildArrowOccupancy(arrows) {
+  const occupied = new Map();
+
+  for (const arrow of arrows) {
+    for (const cell of arrow.cells) {
+      occupied.set(getCellKey(cell), arrow.id);
+    }
+  }
+
+  return occupied;
+}
+
+function isArrowFreeFast(arrow, occupied, gridSize) {
+  let cursor = arrow.cells[arrow.cells.length - 1];
+
+  while (true) {
+    const next = stepSameFace(cursor, arrow.direction, gridSize);
+
+    if (!next) {
+      return true;
+    }
+
+    const owner = occupied.get(getCellKey(next));
+
+    if (owner && owner !== arrow.id) {
+      return false;
+    }
+
+    cursor = next;
+  }
 }
 
 function createCandidateLevel(templateLevel, gridSize, profile) {
@@ -965,7 +1594,22 @@ function packFreeRunsInRange(
     const ordered = preferEnd ? segments : [...segments].reverse();
 
     for (const segment of ordered) {
-      // Keep band leftovers as straight runs so neighboring free lines stay exit-clear.
+      const width = segment.end - segment.start + 1;
+
+      if (
+        width >= 4 &&
+        tryPlaceLineStair(face, fixed, horizontal, segment, preferEnd, gridSize, occupiedCells, arrows, colors)
+      ) {
+        continue;
+      }
+
+      if (
+        width >= 3 &&
+        tryPlaceLineL(face, fixed, horizontal, segment, preferEnd, gridSize, occupiedCells, arrows, colors)
+      ) {
+        continue;
+      }
+
       if (packLineRange(face, fixed, horizontal, segment, preferEnd, gridSize, occupiedCells, arrows, colors)) {
         continue;
       }
@@ -1339,12 +1983,48 @@ function cellsMatch(a, b) {
   return Boolean(a && b && a.face === b.face && a.row === b.row && a.col === b.col);
 }
 
+function cellFromKey(key) {
+  const [face, row, col] = key.split(":");
+  return {
+    face,
+    row: Number(row),
+    col: Number(col)
+  };
+}
+
 function cloneCells(cells) {
   return cells.map((cell) => ({ ...cell }));
 }
 
 function isOutsideGrid(cell, gridSize) {
   return cell.row < 0 || cell.row >= gridSize || cell.col < 0 || cell.col >= gridSize;
+}
+
+function isEdgeCell(cell, gridSize) {
+  return cell.row === 0 || cell.row === gridSize - 1 || cell.col === 0 || cell.col === gridSize - 1;
+}
+
+function getSameFaceNeighbors(cell, gridSize) {
+  return DIRECTIONS.map((direction) => stepSameFace(cell, direction, gridSize)).filter(Boolean);
+}
+
+function distanceToEdge(cell, direction, gridSize) {
+  switch (direction) {
+    case "up":
+      return cell.row;
+    case "down":
+      return gridSize - 1 - cell.row;
+    case "left":
+      return cell.col;
+    case "right":
+      return gridSize - 1 - cell.col;
+    default:
+      return 0;
+  }
+}
+
+function clamp(value, min, max) {
+  return Math.min(Math.max(value, min), max);
 }
 
 function shuffle(items) {
@@ -1356,6 +2036,14 @@ function shuffle(items) {
   }
 
   return clone;
+}
+
+function randomBetween(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function randomIntInclusive(min, max) {
+  return min + randomInt(max - min + 1);
 }
 
 function randomInt(limit) {
