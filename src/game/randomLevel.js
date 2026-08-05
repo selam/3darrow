@@ -727,11 +727,19 @@ export function analyzeRandomLevel(level) {
 function solveLevelFast(level) {
   const active = new Map(level.arrows.map((arrow) => [arrow.id, arrow]));
   const occupied = buildArrowOccupancy(active.values());
+  // Self-trapped arrows can never leave no matter what else moves (game rule), so
+  // they are computed once here instead of being skipped like other own cells.
+  const selfBlocked = new Map();
+
+  for (const arrow of active.values()) {
+    selfBlocked.set(arrow.id, isSelfBlocking(arrow.cells, arrow.direction, level.gridSize));
+  }
+
   let initialFree = 0;
   let moves = 0;
 
   for (const arrow of active.values()) {
-    if (isArrowFreeFast(arrow, occupied, level.gridSize)) {
+    if (isArrowFreeFast(arrow, occupied, level.gridSize, selfBlocked)) {
       initialFree += 1;
     }
   }
@@ -742,7 +750,7 @@ function solveLevelFast(level) {
     progressed = false;
 
     for (const arrow of active.values()) {
-      if (!isArrowFreeFast(arrow, occupied, level.gridSize)) {
+      if (!isArrowFreeFast(arrow, occupied, level.gridSize, selfBlocked)) {
         continue;
       }
 
@@ -776,7 +784,11 @@ function buildArrowOccupancy(arrows) {
   return occupied;
 }
 
-function isArrowFreeFast(arrow, occupied, gridSize) {
+function isArrowFreeFast(arrow, occupied, gridSize, selfBlocked) {
+  if (selfBlocked?.get(arrow.id)) {
+    return false;
+  }
+
   let cursor = arrow.cells[arrow.cells.length - 1];
 
   while (true) {
@@ -2101,9 +2113,47 @@ function createChainTracker(gridSize) {
   return tracker;
 }
 
-// Places an arrow when it provably keeps the board solvable: either its exit ray is
-// clear right now, or the chain tracker accepts it as a one-way blocking chain.
+// The game blocks an arrow on its own body (every own cell except the tail). While
+// sliding, the body vacates one path-cell per move, so an own cell on the exit ray
+// only blocks when the head reaches it before it slides away: with the cell at path
+// index i and ray distance d, the arrow is stuck iff i >= d. The tail (i = 0) never
+// blocks, matching PuzzleState.getBlockers.
+function isSelfBlocking(cells, direction, gridSize) {
+  const indexByKey = new Map();
+
+  for (let index = 0; index < cells.length; index += 1) {
+    indexByKey.set(getCellKey(cells[index]), index);
+  }
+
+  let cursor = cells[cells.length - 1];
+  let distance = 0;
+
+  while (true) {
+    const next = stepSameFace(cursor, direction, gridSize);
+
+    if (!next) {
+      return false;
+    }
+
+    distance += 1;
+    const ownIndex = indexByKey.get(getCellKey(next));
+
+    if (ownIndex !== undefined && ownIndex >= distance) {
+      return true;
+    }
+
+    cursor = next;
+  }
+}
+
+// Places an arrow when it provably keeps the board solvable: it must not trap its
+// head behind its own body, and either its exit ray is clear right now or the chain
+// tracker accepts it as a one-way blocking chain.
 function commitArrow(arrows, colors, direction, cells, occupiedCells, gridSize) {
+  if (isSelfBlocking(cells, direction, gridSize)) {
+    return false;
+  }
+
   if (isExitRayClear(cells[cells.length - 1], direction, gridSize, occupiedCells)) {
     pushArrow(arrows, colors, direction, cells, occupiedCells);
     return true;
